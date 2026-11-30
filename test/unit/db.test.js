@@ -1239,6 +1239,57 @@ describe('db utils', () => {
       );
     });
 
+    test('rechecks a DateTime default against the current relative range', async () => {
+      const { checkParams, resolveDAParams } = await loadDbModuleAtNow();
+      const params = checkParams([
+        {
+          name: 'start',
+          type: 'DateTime',
+          default: '2026-03-30T12:00:00Z',
+          range: ['1 day ago', 'now'],
+        },
+      ]);
+
+      expect(resolveDAParams({}, params)).toEqual({
+        start: new Date('2026-03-30T12:00:00Z'),
+      });
+
+      jest.setSystemTime(new Date('2026-04-02T00:00:00Z'));
+
+      expect(() => resolveDAParams({}, params)).toThrow(
+        'not in valid param range',
+      );
+    });
+
+    test.each([
+      ['2025-12-31T10:00:00Z', true],
+      ['2025-12-31T09:59:59Z', false],
+      ['2026-03-30T10:00:00Z', true],
+      ['2026-03-30T10:00:01Z', false],
+    ])(
+      'resolveDAParams with range ["3 months ago", "1 day ago"] checks %s',
+      async (value, inside) => {
+        const { resolveDAParams } = await loadDbModuleAtNow();
+        const params = [
+          {
+            name: 'start',
+            type: 'DateTime',
+            range: ['3 months ago', '1 day ago'],
+          },
+        ];
+
+        if (inside) {
+          expect(resolveDAParams({ start: value }, params)).toEqual({
+            start: new Date(value),
+          });
+        } else {
+          expect(() => resolveDAParams({ start: value }, params)).toThrow(
+            'not in valid param range',
+          );
+        }
+      },
+    );
+
     test.each([
       ['2026-02-28T10:00:00.000Z', true],
       ['2026-02-28T09:59:59.999Z', false],
@@ -1279,6 +1330,24 @@ describe('db utils', () => {
       expect(() =>
         resolveDAParams({ start: '2026-03-30T12:00:00Z' }, params),
       ).toThrow('not in valid param range');
+    });
+
+    test('now advances between requests', async () => {
+      const { resolveDAParams } = await loadDbModuleAtNow();
+      const params = [
+        { name: 'start', type: 'DateTime', range: ['1 day ago', 'now'] },
+      ];
+      const value = '2026-03-31T11:00:00Z';
+
+      expect(() => resolveDAParams({ start: value }, params)).toThrow(
+        'not in valid param range',
+      );
+
+      jest.setSystemTime(new Date('2026-03-31T12:00:00Z'));
+
+      expect(resolveDAParams({ start: value }, params)).toEqual({
+        start: new Date(value),
+      });
     });
 
     test('checkTimeRange keeps a valid maxSpan', async () => {
