@@ -22,7 +22,14 @@
 // provided in both Spanish and international law. TSOL reserves any civil or
 // criminal actions it may exercise to protect its rights.
 
-import { afterEach, describe, expect, jest, test } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  test,
+} from '@jest/globals';
 
 const agendaMock = {
   define: jest.fn(),
@@ -31,6 +38,7 @@ const agendaMock = {
 };
 
 const getAgendaMock = jest.fn(() => agendaMock);
+const keepJobLockedMock = jest.fn((job, work) => work());
 const processFDAAsyncMock = jest.fn().mockResolvedValue(undefined);
 const processUploadFDAJobMock = jest.fn().mockResolvedValue(undefined);
 const loggerMock = {
@@ -58,6 +66,7 @@ async function loadFetcherModule() {
   agendaMock.queryJobs.mockReset();
   agendaMock.queryJobs.mockResolvedValue({ jobs: [], total: 0 });
   getAgendaMock.mockClear();
+  keepJobLockedMock.mockClear();
   processFDAAsyncMock.mockClear();
   processUploadFDAJobMock.mockClear();
   cleanPartitionMock.mockClear();
@@ -71,6 +80,7 @@ async function loadFetcherModule() {
 
   await jest.unstable_mockModule('../../src/lib/jobs.js', () => ({
     getAgenda: getAgendaMock,
+    keepJobLocked: keepJobLockedMock,
   }));
 
   await jest.unstable_mockModule('../../src/lib/fda.js', () => ({
@@ -94,6 +104,19 @@ async function loadFetcherModule() {
 }
 
 describe('fetcher', () => {
+  let setIntervalSpy;
+
+  beforeEach(() => {
+    setIntervalSpy = jest.spyOn(globalThis, 'setInterval');
+  });
+
+  afterEach(() => {
+    for (const { value } of setIntervalSpy.mock.results) {
+      clearInterval(value);
+    }
+    setIntervalSpy.mockRestore();
+  });
+
   function getHandler(jobName) {
     const call = agendaMock.define.mock.calls.find(
       ([name]) => name === jobName,
@@ -178,6 +201,40 @@ describe('fetcher', () => {
     );
     expect(agendaMock.start).toHaveBeenCalledTimes(1);
     expect(loggerMock.info).toHaveBeenCalledWith('[Fetcher] Agenda started');
+  });
+
+  test.each([
+    ['refresh-fda', processFDAAsyncMock],
+    ['refresh-fda-recurring', processFDAAsyncMock],
+    ['consistency-refresh-fda-recurring', processFDAAsyncMock],
+    ['clean-partition', cleanPartitionMock],
+    ['clean-partition-recurring', cleanPartitionMock],
+    ['upload-fda', processUploadFDAJobMock],
+  ])('%s keeps its lock while it runs', async (jobName, processMock) => {
+    const { startFetcher } = await loadFetcherModule();
+    keepJobLockedMock.mockImplementationOnce(() => undefined);
+    await startFetcher();
+    const handler = getHandler(jobName);
+    const job = { attrs: { name: jobName, data: { fdaId: 'fdaA' } } };
+
+    await handler(job);
+
+    expect(keepJobLockedMock).toHaveBeenCalledWith(job, expect.any(Function));
+    expect(processMock).not.toHaveBeenCalled();
+
+    await keepJobLockedMock.mock.calls[0][1]();
+
+    expect(processMock).toHaveBeenCalledTimes(1);
+  });
+
+  test('every handler takes only the job, so Agenda does not expect a done callback', async () => {
+    const { startFetcher } = await loadFetcherModule();
+    await startFetcher();
+
+    expect(agendaMock.define).toHaveBeenCalledTimes(6);
+    for (const [, handler] of agendaMock.define.mock.calls) {
+      expect(handler).toHaveLength(1);
+    }
   });
 
   test('registered refresh handler delegates to processFDAAsync', async () => {

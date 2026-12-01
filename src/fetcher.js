@@ -22,7 +22,7 @@
 // provided in both Spanish and international law. TSOL reserves any civil or
 // criminal actions it may exercise to protect its rights.
 
-import { getAgenda } from './lib/jobs.js';
+import { getAgenda, keepJobLocked } from './lib/jobs.js';
 import {
   cleanPartition,
   processFDAAsync,
@@ -208,24 +208,31 @@ export async function startFetcher() {
     });
   };
 
+  const defineJob = (name, handler, options) =>
+    agenda.define(
+      name,
+      (job) => keepJobLocked(job, () => handler(job)),
+      options,
+    );
+
   const refreshConcurrency =
     Number(config.fetcher?.maxConcurrentRefreshJobs) || 1;
 
-  agenda.define('refresh-fda', refreshFDA, {
+  defineJob('refresh-fda', refreshFDA, {
     concurrency: refreshConcurrency,
     lockLimit: refreshConcurrency,
   });
-  agenda.define('refresh-fda-recurring', refreshFDA, {
+  defineJob('refresh-fda-recurring', refreshFDA, {
     concurrency: refreshConcurrency,
     lockLimit: refreshConcurrency,
   });
-  agenda.define('consistency-refresh-fda-recurring', refreshFDA, {
+  defineJob('consistency-refresh-fda-recurring', refreshFDA, {
     concurrency: refreshConcurrency,
     lockLimit: refreshConcurrency,
   });
-  agenda.define('clean-partition', cleanPartitionFDA);
-  agenda.define('clean-partition-recurring', cleanPartitionFDA);
-  agenda.define('upload-fda', uploadFDAJob);
+  defineJob('clean-partition', cleanPartitionFDA);
+  defineJob('clean-partition-recurring', cleanPartitionFDA);
+  defineJob('upload-fda', uploadFDAJob);
 
   await agenda.start();
   logger.info('[Fetcher] Agenda started');

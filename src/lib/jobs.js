@@ -56,6 +56,53 @@ export function getAgenda() {
   return agenda;
 }
 
+export async function keepJobLocked(job, work) {
+  const { name, data } = job.attrs;
+  const { lockLifetime } = getAgenda().definitions[name];
+  const startedAt = Date.now();
+  let renewal;
+
+  const getContext = () => ({
+    job: name,
+    service: data?.service,
+    servicePath: data?.servicePath,
+    fdaId: data?.fdaId,
+    durationMs: Date.now() - startedAt,
+  });
+
+  const renew = async () => {
+    try {
+      await job.touch();
+      return true;
+    } catch (err) {
+      logger.warn({ ...getContext(), err }, '[Jobs] Could not renew job lock');
+      return false;
+    }
+  };
+
+  const renewWhileRunning = async () => {
+    const context = getContext();
+    if (await renew()) {
+      logger.info(context, '[Jobs] Job still running, lock renewed');
+    }
+    renewal = undefined;
+  };
+
+  await renew();
+
+  const timer = setInterval(() => {
+    renewal ??= renewWhileRunning();
+  }, lockLifetime / 3);
+  timer.unref();
+
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await renewal;
+  }
+}
+
 export async function shutdownAgenda() {
   if (agenda) {
     await agenda.drain();
