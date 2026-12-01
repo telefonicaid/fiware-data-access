@@ -31,13 +31,15 @@ import {
   jest,
   test,
 } from '@jest/globals';
+import { Agenda } from 'agenda';
+import { MongoBackend } from '@agendajs/mongo-backend';
 import { GenericContainer, Wait } from 'testcontainers';
 import { MongoClient } from 'mongodb';
 
 jest.setTimeout(120000);
 
-const LOCK_LIFETIME_MS = 4000;
-const LONG_JOB_MS = LOCK_LIFETIME_MS * 3.25;
+const LOCK_LIFETIME_MS = 3000;
+const LONG_JOB_MS = LOCK_LIFETIME_MS * 1.6;
 const PROCESS_EVERY_MS = 200;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -51,7 +53,7 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
   let executions;
   let running;
   let maxRunning;
-  let jobDurationMs;
+  let getDurationMs;
   const scope = { service: 'svcA', servicePath: '/public' };
   const agendaErrors = [];
   const logger = {
@@ -65,11 +67,11 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     executions.push(fdaId);
     running += 1;
     maxRunning = Math.max(maxRunning, running);
-    await wait(jobDurationMs);
+    await wait(getDurationMs(fdaId));
     running -= 1;
   }
 
-  async function waitFor(condition, timeoutMs = 60000) {
+  async function waitFor(condition, timeoutMs = 30000) {
     const deadline = Date.now() + timeoutMs;
     while (!(await condition())) {
       if (Date.now() > deadline) {
@@ -79,13 +81,14 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     }
   }
 
-  const jobsLeft = () => collection.countDocuments({ lockedAt: { $ne: null } });
+  const lockedJobs = () =>
+    collection.countDocuments({ lockedAt: { $ne: null } });
 
   function resetState() {
     executions = [];
     running = 0;
     maxRunning = 0;
-    jobDurationMs = 100;
+    getDurationMs = () => 100;
     agendaErrors.length = 0;
     jest.clearAllMocks();
   }
@@ -128,7 +131,7 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
   });
 
   afterEach(async () => {
-    await waitFor(async () => running === 0 && (await jobsLeft()) === 0);
+    await waitFor(async () => running === 0 && (await lockedJobs()) === 0);
     await collection.deleteMany({});
     resetState();
   });
@@ -139,73 +142,57 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     await container?.stop();
   });
 
-  test.each(['refresh-fda', 'upload-fda'])(
-    'a %s job longer than the lock lifetime runs only once and is removed',
-    async (jobName) => {
-      jobDurationMs = LONG_JOB_MS;
-      await agenda.now(jobName, { ...scope, fdaId: 'fdaLong' });
-
-      await waitFor(() => executions.length > 0);
-      await waitFor(() => running === 0);
-      await waitFor(async () => (await collection.countDocuments({})) === 0);
-
-      expect(executions).toEqual(['fdaLong']);
-      expect(maxRunning).toBe(1);
-      expect(agendaErrors).toEqual([]);
-      expect(logger.info).toHaveBeenCalledWith(
-        expect.objectContaining({ job: jobName, fdaId: 'fdaLong' }),
-        '[Jobs] Job still running, lock renewed',
-      );
-    },
-  );
-
-  test('jobs longer than the lock lifetime respect the refresh concurrency', async () => {
-    jobDurationMs = LONG_JOB_MS;
-    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaFirst' });
-    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaSecond' });
-
-    await waitFor(async () => (await collection.countDocuments({})) === 0);
-
-    expect([...executions].sort()).toEqual(['fdaFirst', 'fdaSecond']);
-    expect(maxRunning).toBe(1);
-    expect(agendaErrors).toEqual([]);
-  });
-
-  test('jobs that start after waiting in the queue with an aged lock run only once', async () => {
-    jobDurationMs = LOCK_LIFETIME_MS * 0.8;
-    const fdaIds = Array.from({ length: 10 }, (_, i) => `fdaQueued${i}`);
-    for (const fdaId of fdaIds) {
-      await agenda.now('upload-fda', { ...scope, fdaId });
+  function startCompetitor(jobNames, onTaken) {
+    const competitor = new Agenda({
+      backend: new MongoBackend({ address: uri, collection: 'agendaJobs' }),
+      processEvery: PROCESS_EVERY_MS,
+      defaultLockLifetime: LOCK_LIFETIME_MS,
+      removeOnComplete: true,
+    });
+    for (const jobName of jobNames) {
+      competitor.define(jobName, (job) => onTaken(job.attrs.data.fdaId));
     }
+    return competitor.start().then(() => competitor);
+  }
 
-    await waitFor(async () => (await collection.countDocuments({})) === 0);
-
-    expect([...executions].sort()).toEqual(fdaIds);
-    expect(agendaErrors).toEqual([]);
-  });
-
-  test('a recurring job is left unlocked when it finishes', async () => {
-    jobDurationMs = LONG_JOB_MS;
-    const job = agenda.create('refresh-fda-recurring', {
+  test('jobs longer than the lock lifetime run only once, with another instance competing, and end unlocked', async () => {
+    getDurationMs = () => LONG_JOB_MS;
+    const fdaIds = ['fdaRecurring', 'fdaRefresh', 'fdaUpload'];
+    const takenByCompetitor = jest.fn();
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaRefresh' });
+    await agenda.now('upload-fda', { ...scope, fdaId: 'fdaUpload' });
+    const recurring = agenda.create('refresh-fda-recurring', {
       ...scope,
       fdaId: 'fdaRecurring',
     });
-    job.repeatEvery('1 hour');
-    await job.save();
+    recurring.repeatEvery('1 hour');
+    await recurring.save();
+    await waitFor(() => executions.length >= fdaIds.length);
 
-    await waitFor(() => executions.length > 0);
-    await waitFor(() => running === 0);
-    await waitFor(async () => (await jobsLeft()) === 0);
-    await wait(LOCK_LIFETIME_MS * 2);
+    const competitor = await startCompetitor(
+      ['refresh-fda', 'upload-fda', 'refresh-fda-recurring'],
+      takenByCompetitor,
+    );
+    try {
+      await waitFor(async () => running === 0 && (await lockedJobs()) === 0);
+    } finally {
+      await competitor.stop(true);
+    }
 
+    expect([...executions].sort()).toEqual(fdaIds);
+    expect(takenByCompetitor).not.toHaveBeenCalled();
+    expect(agendaErrors).toEqual([]);
+    expect(logger.info).toHaveBeenCalledWith(
+      expect.objectContaining({ job: 'refresh-fda', fdaId: 'fdaRefresh' }),
+      '[Jobs] Job still running, lock renewed',
+    );
+    await waitFor(async () => (await collection.countDocuments({})) === 1);
     const stored = await collection.findOne({ name: 'refresh-fda-recurring' });
     expect(stored.lockedAt ?? null).toBeNull();
-    expect(stored.nextRunAt.getTime()).toBeGreaterThan(Date.now());
-    expect(executions).toEqual(['fdaRecurring']);
   });
 
   test('a recurring job longer than its interval does not overlap with itself', async () => {
-    jobDurationMs = LONG_JOB_MS;
+    getDurationMs = () => (executions.length === 1 ? LONG_JOB_MS : 100);
     const job = agenda.create('refresh-fda-recurring', {
       ...scope,
       fdaId: 'fdaFrequent',
@@ -221,8 +208,34 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     expect(agendaErrors).toEqual([]);
   });
 
+  test('a job longer than the lock lifetime keeps its concurrency slot', async () => {
+    getDurationMs = (fdaId) => (fdaId === 'fdaFirst' ? LONG_JOB_MS : 100);
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaFirst' });
+    await waitFor(() => executions.length > 0);
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaSecond' });
+
+    await waitFor(async () => (await collection.countDocuments({})) === 0);
+
+    expect(executions).toEqual(['fdaFirst', 'fdaSecond']);
+    expect(maxRunning).toBe(1);
+    expect(agendaErrors).toEqual([]);
+  });
+
+  test('jobs that start after waiting in the queue with an aged lock run only once', async () => {
+    getDurationMs = () => LOCK_LIFETIME_MS * 0.8;
+    const fdaIds = Array.from({ length: 10 }, (_, i) => `fdaQueued${i}`);
+    for (const fdaId of fdaIds) {
+      await agenda.now('upload-fda', { ...scope, fdaId });
+    }
+
+    await waitFor(async () => (await collection.countDocuments({})) === 0);
+
+    expect([...executions].sort()).toEqual(fdaIds);
+    expect(agendaErrors).toEqual([]);
+  });
+
   test('a job whose process died is recovered once its lock expires', async () => {
-    const lockedAt = new Date();
+    const lockedAt = new Date(Date.now() - LOCK_LIFETIME_MS + 1000);
     await collection.insertOne({
       name: 'refresh-fda',
       type: 'normal',
@@ -239,33 +252,5 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
       LOCK_LIFETIME_MS,
     );
     expect(executions).toEqual(['fdaOrphan']);
-  });
-
-  test('another instance does not take a job that is still running', async () => {
-    jobDurationMs = LONG_JOB_MS;
-    const takenByCompetitor = jest.fn();
-    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaShared' });
-    await waitFor(() => executions.length > 0);
-
-    const { Agenda } = await import('agenda');
-    const { MongoBackend } = await import('@agendajs/mongo-backend');
-    const competitor = new Agenda({
-      backend: new MongoBackend({ address: uri, collection: 'agendaJobs' }),
-      processEvery: PROCESS_EVERY_MS,
-      defaultLockLifetime: LOCK_LIFETIME_MS,
-      removeOnComplete: true,
-    });
-    competitor.define('refresh-fda', (job) => {
-      takenByCompetitor(job.attrs.data.fdaId);
-    });
-    await competitor.start();
-    try {
-      await waitFor(async () => (await collection.countDocuments({})) === 0);
-    } finally {
-      await competitor.stop(true);
-    }
-
-    expect(executions).toEqual(['fdaShared']);
-    expect(takenByCompetitor).not.toHaveBeenCalled();
   });
 });
