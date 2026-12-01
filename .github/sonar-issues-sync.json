@@ -1,0 +1,14 @@
+{
+  "ignoredRules": [],
+  "ignoredPaths": [],
+  "minSeverity": "LOW",
+  "excludeQualities": ["SECURITY"],
+  "maxFindingsPerIssue": 25,
+  "maxOpenSubIssues": 5,
+  "maxRuleDescriptionChars": 20000,
+  "validation": "npm install && npm run lint && npm run test:coverage:unit",
+  "changelog": {
+    "file": "CHANGES_NEXT_RELEASE",
+    "entry": "Hardening: sonar issues fixed"
+  }
+}
