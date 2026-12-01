@@ -35,7 +35,7 @@ Important consequence: multiple fetcher replicas can coexist while keeping execu
 Agenda guarantees:
 
 -   Distributed locking via MongoDB (`lockedAt` + `lockLifetime`)
--   Single execution per job
+-   Single execution per job, because its lock is [renewed while it runs](async_processing_and_jobs.md#lock-renewal)
 -   Safe horizontal scaling without duplicate fetch execution
 
 ---

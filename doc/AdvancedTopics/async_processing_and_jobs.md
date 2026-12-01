@@ -207,8 +207,32 @@ Example document:
 | `lastRunAt`      | Last execution start              |
 | `lastFinishedAt` | Last execution end                |
 
-> **Key Implementation Detail:** Agenda ensures distributed locking (`lockedAt` + `lockLifetime`). No need to implement
-> manual locks in Mongo, avoiding blocked or stale jobs.
+> **Key Implementation Detail:** Agenda ensures distributed locking of each job (`lockedAt` + `lockLifetime`), as long
+> as the lock is renewed while the job runs (see below).
+
+### Lock renewal
+
+The lock of a job expires after `lockLifetime` (10 minutes, the Agenda default). When it expires, Agenda cannot stop the
+running handler, but it frees its concurrency slot and starts the same job again. To prevent it, every job defined in
+`src/fetcher.js` runs inside `keepJobLocked()` (`src/lib/jobs.js`), which calls `job.touch()` when the job starts and
+every third of the `lockLifetime` (3 minutes and 20 seconds) until it ends:
+
+-   A job runs only once at a time, however long it takes, and `FDA_MAX_CONCURRENT_REFRESH_JOBS` is respected.
+-   If the process dies, nobody renews the lock and another execution picks up the job once the lock expires.
+-   A renewal that fails is logged as `WARN` and retried on the next interval. It does not fail the job.
+
+A renewal only means that the job has not ended, not that it is making progress. A job that hangs keeps its lock and its
+concurrency slot until the Fetcher is restarted. Each renewal is logged as `INFO`, so a job that takes longer than
+expected can be found in the logs by its FDA and `durationMs`:
+
+```
+job=refresh-fda | service=trantor | servicePath=/public | fdaId=fda_alarms | durationMs=600000 | msg=[Jobs] Job still running, lock renewed
+```
+
+PostgreSQL connections use TCP keepalive, so if the database host or the network goes down during a fetch, the fetch
+fails in a little over a minute instead of hanging.
+
+The lock belongs to a job, not to an FDA: two different jobs of the same FDA can still run at once.
 
 ---
 
@@ -223,7 +247,10 @@ src/fetcher.js
 At this time:
 
 ```js
-agenda.define('refresh-fda', async (job) => {
+const defineJob = (name, handler, options) =>
+    agenda.define(name, (job) => keepJobLocked(job, () => handler(job)), options);
+
+defineJob('refresh-fda', async (job) => {
     const { fdaId, query, service } = job.attrs.data;
     await processFDAAsync(fdaId, query, service);
 });
@@ -231,6 +258,7 @@ agenda.define('refresh-fda', async (job) => {
 
 Notes:
 
+-   New jobs must be registered with `defineJob` so their lock is renewed (see [Lock renewal](#lock-renewal))
 -   Each job registers itself in Agenda
 -   Encapsulates business logic
 -   Updates FDA status in Mongo (`fetching` → `completed` / `failed`)
@@ -413,7 +441,7 @@ MongoDB is effectively the **single source of truth** for what should run, what 
 -   Agenda locks jobs automatically; manual `isRunning` flags are unnecessary
 -   Recurring jobs and cron schedules are persisted in `repeatInterval`
 -   Backoff strategies handle retries in a controlled manner
--   Multiple node instances can process the same queue safely using `lockLifetime`
+-   Multiple node instances can process the same queue safely using `lockLifetime`, renewed while each job runs
 
 ## References
 
