@@ -60,7 +60,8 @@ export async function keepJobLocked(job, work) {
   const { name, data } = job.attrs;
   const { lockLifetime } = getAgenda().definitions[name];
   const startedAt = Date.now();
-  let renewal;
+  let renewal = Promise.resolve();
+  let renewing = false;
 
   const getContext = () => ({
     job: name,
@@ -81,17 +82,20 @@ export async function keepJobLocked(job, work) {
   };
 
   const renewWhileRunning = async () => {
+    renewing = true;
     const context = getContext();
     if (await renew()) {
       logger.info(context, '[Jobs] Job still running, lock renewed');
     }
-    renewal = undefined;
+    renewing = false;
   };
 
   await renew();
 
   const timer = setInterval(() => {
-    renewal ??= renewWhileRunning();
+    if (!renewing) {
+      renewal = renewWhileRunning();
+    }
   }, lockLifetime / 3);
   timer.unref();
 
