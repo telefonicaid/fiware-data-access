@@ -138,9 +138,10 @@ All error responses follow this structure:
 | ---- | ---------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 400  | Bad Request            | `BadRequest`                     | Missing or invalid values in request body, headers, or query parameters. `Fiware-Service`, `Fiware-ServicePath`, and `visibility` (path segment) are required for all operations.                                                                                                                                  |
 | 400  | Bad Request            | `BadRequest`                     | Invalid or unsupported query fields were provided (for example, using `fresh` in `GET /{visibility}/fdas/{fdaId}/das/{daId}/data`).                                                                                                                                                                                |
+| 400  | Bad Request            | `UnsupportedOutputType`          | SQL output (`outputType=sql` or `Accept: application/sql`) was requested on a cached FDA or on an only-fresh MongoDB FDA. See [SQL output](/doc/AdvancedTopics/sql_output.md).                                                                                                                                     |
 | 400  | Bad Request            | `InvalidVisibility`              | The `visibility` path segment is not one of the allowed values (`public`, `private`).                                                                                                                                                                                                                              |
 | 400  | Bad Request            | `InvalidServicePath`             | The `Fiware-ServicePath` header value is not a valid non-root absolute path (e.g. `/servicePath/site`). The root path `/` is not allowed.                                                                                                                                                                          |
-| 400  | Bad Request            | `InvalidQueryParam`              | Some of the params in the request don't comply with the [params](#params) array restrictions.                                                                                                                                                                                                                      |
+| 400  | Bad Request            | `InvalidQueryParam`              | Some of the params in the request don't comply with the [params](#da-params) array restrictions.                                                                                                                                                                                                                   |
 | 400  | Bad Request            | `PartitionError`                 | Some of the params related to the creation of the parquet partition don't comply with the [object storage configuration](#object-storage-configuration-objstgconf) requirements.                                                                                                                                   |
 | 400  | Bad Request            | `CleaningError`                  | Trying to remove a non partitioned FDA or incorrect value in the [delete interval key](#refresh-policy-object).                                                                                                                                                                                                    |
 | 400  | Bad Request            | `InvalidParam`                   | [Time column is not present](/doc/05_advanced_topics.md#time-column-behavior) in the SELECT clause of the FDA query.                                                                                                                                                                                               |
@@ -148,7 +149,7 @@ All error responses follow this structure:
 | 404  | Not Found              | `FDANotFound`                    | The requested FDA was not found.                                                                                                                                                                                                                                                                                   |
 | 404  | Not Found              | `DaNotFound`                     | The requested Data Access (DA) was not found.                                                                                                                                                                                                                                                                      |
 | 404  | Not Found              | `DatasourceNotFound`             | The requested datasource does not exist for the provided `Fiware-Service` (for example during FDA creation, or when resolving datasource credentials for existing FDA operations). See [Operational note about DatasourceNotFound](/doc/04_config_operational_guide.md#operational-note-about-datasourcenotfound). |
-| 406  | Not Acceptable         | `NotAcceptable`                  | `Accept` header does not allow any supported response format (`application/json`, `application/x-ndjson`, `text/csv`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`).                                                                                                                        |
+| 406  | Not Acceptable         | `NotAcceptable`                  | `Accept` header does not allow any supported response format (`application/json`, `application/x-ndjson`, `text/csv`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`, `application/vnd.fiware.cda+json`, `application/sql`).                                                                  |
 | 409  | Conflict               | `DuplicatedKey`                  | The resource already exists in the database. Attempting to create a duplicate resource.                                                                                                                                                                                                                            |
 | 409  | Conflict               | `FDAUnavailable`                 | FDA `exampleId` is not queryable yet because the first fetch has not completed, or a lazy/`onDemand` FDA is still being fetched after `FDA_ON_DEMAND_WAIT_TIMEOUT_MS`.                                                                                                                                             |
 | 409  | Conflict               | `FDAProcessing`                  | Attempted to delete an FDA while it is being processed (status other than `completed` or `failed`). Retry once the fetch finishes.                                                                                                                                                                                 |
@@ -944,10 +945,10 @@ Datasource-specific constraints:
 
 Defines how and when the FDA should be automatically refreshed.
 
-| Field               | Optional | Type   | Description                                                         |
-| ------------------- | -------- | ------ | ------------------------------------------------------------------- |
-| `type`              |          | string | Refresh strategy. One of: `none`, `interval`, `window`, `onDemand`. |
-| [`params`](#params) | (\*)     | object | Object with the parameters for the refresh policy type.             |
+| Field                              | Optional | Type   | Description                                                         |
+| ---------------------------------- | -------- | ------ | ------------------------------------------------------------------- |
+| `type`                             |          | string | Refresh strategy. One of: `none`, `interval`, `window`, `onDemand`. |
+| [`params`](#refresh-policy-params) | (\*)     | object | Object with the parameters for the refresh policy type.             |
 
 (\*) Not used when `type` is `none`, mandatory otherwise
 
@@ -962,7 +963,7 @@ If omitted, the default policy is:
 { "type": "none" }
 ```
 
-##### Params
+##### Refresh policy params
 
 | Field                        | Optional | Type   | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | ---------------------------- | -------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1628,7 +1629,7 @@ A DA is represented by a JSON object with the following fields:
 | `id`          | (\*)     | string | DA identifier, unique within the associated FDA.                                                                                         |
 | `description` | ✓        | string | A free text used by the client to describe the DA. If omitted, no description is stored.                                                 |
 | `query`       |          | string | Query string, without **FROM**, clause to run over the FDA when invoking the DA                                                          |
-| `params`      | ✓        | array  | Array of [param objects](#params) to control param values. If omitted, the DA has no query parameters.                                   |
+| `params`      | ✓        | array  | Array of [param objects](#da-params) to control param values. If omitted, the DA has no query parameters.                                |
 | `timeRange`   | ✓        | object | [Time range object](#time-range) naming the params that bound the FDA `timeColumn`. If omitted, queries read every partition of the FDA. |
 
 (\*) The `id` field is mandatory when creating a DA (`POST`) and must not be included when updating a DA (`PUT`).
@@ -1638,18 +1639,18 @@ A DA is represented by a JSON object with the following fields:
 > built-in FDA capability — see
 > [SQL Pattern Matching in DA Queries](/doc/05_advanced_topics.md#sql-pattern-matching-in-da-queries) for details.
 
-#### Params
+#### DA Params
 
 Each object in the array `params` can have the following keys:
 
-| Parameter  | Optional | Type    | Description                                                                                                                                                                                                                                                                                                                                                                          |
-| ---------- | -------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `name`     |          | string  | Name of the param to control.                                                                                                                                                                                                                                                                                                                                                        |
-| `type`     |          | string  | Type of the param to enforce. Possible values: _Number_, _Boolean_, _Text_ and _DateTime_.                                                                                                                                                                                                                                                                                           |
-| `required` | ✓        | boolean | Tell if the param must be provided by the user. Default value _false_. If `true` and the value is missing, request fails even when `default` is defined.                                                                                                                                                                                                                             |
-| `default`  | ✓        | string  | Provide a default value for the param in case it isn't provided. It is applied only when the value is missing and `required` is `false`. If omitted, no default is applied. It can be set to `null` for any `type`, in which case the value passed to the query when the param is missing is `NULL`, useful for optional filters such as `WHERE ($param IS NULL OR field = $param)`. |
-| `range`    | ✓        | array   | Array with the minimun and maximun value (`Number`) a param can take. The array should be consistent (only two elements and the first one lesser than the second), otherwise an error will be responsed. If omitted, no range validation is applied.                                                                                                                                 |
-| `enum`     | ✓        | array   | Array with all the possible values (`Number` or `Text`) a param can take. If omitted, no enum validation is applied.                                                                                                                                                                                                                                                                 |
+| Parameter  | Optional | Type    | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| ---------- | -------- | ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `name`     |          | string  | Name of the param to control.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `type`     |          | string  | Type of the param to enforce. Possible values: _Number_, _Boolean_, _Text_ and _DateTime_.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `required` | ✓        | boolean | Tell if the param must be provided by the user. Default value _false_. If `true` and the value is missing, request fails even when `default` is defined.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `default`  | ✓        | string  | Provide a default value for the param in case it isn't provided. It is applied only when the value is missing and `required` is `false`. If omitted, no default is applied. It can be set to `null` for any `type`, in which case the value passed to the query when the param is missing is `NULL`, useful for optional filters such as `WHERE ($param IS NULL OR field = $param)`.                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| `range`    | ✓        | array   | Array with the minimum and maximum value a param can take, bounds included. For `Number` params, numbers. For `DateTime` params, ISO 8601 strings (e.g. `["2024-01-01T00:00:00Z", "2024-12-31T23:59:59Z"]`, compared as instants), `now` or `<amount> <unit> ago` with units `hour`, `day`, `week`, `month` or `year` (e.g. `["1 year ago", "now"]`), which can be mixed. Relative bounds are resolved on each request, with calendar arithmetic in UTC (`1 month ago` on March 31st is February 28th or 29th), so a `default` is only checked against them on each request. It is not allowed for `Boolean` or `Text` params. The array should be consistent (only two elements and, when both bounds are fixed, the first one not greater than the second), otherwise an error will be responsed. If omitted, no range validation is applied. |
+| `enum`     | ✓        | array   | Array with all the possible values (`Number` or `Text`) a param can take. If omitted, no enum validation is applied.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 **Empty string values (`?param=`):** when a query parameter is present but empty, its handling depends on `type`:
 
@@ -1673,7 +1674,8 @@ Example array:
     {
         "name": "timeinstant",
         "type": "DateTime",
-        "default": "2020-08-17T18:25:28.332+01:00"
+        "default": "2020-08-17T18:25:28.332+01:00",
+        "range": ["2020-01-01T00:00:00Z", "2020-12-31T23:59:59Z"]
     },
     {
         "name": "animalname",
@@ -1698,18 +1700,30 @@ Example array:
 
 The optional `timeRange` object tells which params of the DA hold the bounds of the FDA `timeColumn` in the query:
 
-| Parameter | Optional | Type   | Description                                               |
-| --------- | -------- | ------ | --------------------------------------------------------- |
-| `start`   | ✓        | string | Name of the param with the lower bound of the time range. |
-| `finish`  | ✓        | string | Name of the param with the upper bound of the time range. |
+| Parameter | Optional | Type   | Description                                                                                     |
+| --------- | -------- | ------ | ----------------------------------------------------------------------------------------------- |
+| `start`   | ✓        | string | Name of the param with the lower bound of the time range.                                       |
+| `finish`  | ✓        | string | Name of the param with the upper bound of the time range.                                       |
+| `maxSpan` | ✓        | string | Maximum width between the `start` and `finish` values of a request, e.g. `3 months`. See below. |
 
-At least one of them is required, and each one must be the name of a param declared in `params`; otherwise the request
-fails with `400 InvalidParam`.
+At least one of `start` and `finish` is required, and each one must be the name of a param declared in `params`;
+otherwise the request fails with `400 InvalidParam`.
 
 When the FDA is partitioned, the values received in these params are used to read only the partitions that overlap the
 requested range, instead of every partition of the FDA. `timeRange` does not filter rows by itself: the `query` must
-still compare `timeColumn` with those params. It has no effect in non-partitioned FDAs. See
+still compare `timeColumn` with those params. Pruning has no effect in non-partitioned FDAs. See
 [Partition pruning](/doc/AdvancedTopics/sliding_windows_and_partitioning.md#partition-pruning) for details.
+
+`maxSpan` limits how wide the window requested by clients can be, no matter when it starts or ends. It is an amount and
+a unit (`hour`, `day`, `week`, `month` or `year`, e.g. `3 months`), and it requires both `start` and `finish`, declared
+as `DateTime` params. On each request, `finish` must not be before `start` nor later than `start` plus `maxSpan`, with
+calendar arithmetic in UTC (from January 31st, `1 month` reaches February 28th or 29th). If `finish` is not sent, the
+current time is used for the check (the query still gets the value or `default` of the param). If `start` is not sent,
+or the window is not valid, the request fails with `400 InvalidQueryParam`. Unlike partition pruning, `maxSpan` is
+checked in every FDA, partitioned or not, cached or fresh.
+
+To limit when the window can be, declare the params with a [`range`](#da-params), with fixed or relative bounds. Both
+can be combined: in the example below, clients can request any window of up to 3 months within the last year.
 
 On update (`PUT`), `timeRange` must be sent again if it is still wanted: a `PUT` without it removes the stored one.
 Since `query` is always replaced on update, keeping a previous `timeRange` could leave it pointing to params that the
@@ -1726,6 +1740,20 @@ Example:
         { "name": "to", "default": null }
     ],
     "timeRange": { "start": "from", "finish": "to" }
+}
+```
+
+Example with `maxSpan` and relative ranges:
+
+```json
+{
+    "id": "da_alarms_last_year",
+    "query": "SELECT * WHERE timeinstant >= $from AND ($to IS NULL OR timeinstant < $to)",
+    "params": [
+        { "name": "from", "type": "DateTime", "required": true, "range": ["1 year ago", "now"] },
+        { "name": "to", "type": "DateTime", "default": null, "range": ["1 year ago", "now"] }
+    ],
+    "timeRange": { "start": "from", "finish": "to", "maxSpan": "3 months" }
 }
 ```
 
@@ -2052,20 +2080,21 @@ _**Request query parameters**_
 
 The endpoint supports two request styles:
 
-| Parameter     | Optional | Description                                                                                                      | Example                  |
-| ------------- | -------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------ |
-| `service`     | ✓        | Tenant or service. Required when using query-style context (instead of FIWARE headers).                          | `trantor`                |
-| `servicePath` | ✓        | NGSI hierarchical service path. Required when using query-style context (instead of FIWARE headers).             | `/servicePath`           |
-| `outputType`  | ✓        | Output format for query-style context. Allowed values: `json`, `ndjson`, `csv`, `xls`, `cda`. Default: `ndjson`. | `csv`                    |
-| DA params     | ✓        | DA-specific parameters declared in `params`.                                                                     | `pattern=%25nosignal%25` |
+| Parameter     | Optional | Description                                                                                                             | Example                  |
+| ------------- | -------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------ |
+| `service`     | ✓        | Tenant or service. Required when using query-style context (instead of FIWARE headers).                                 | `trantor`                |
+| `servicePath` | ✓        | NGSI hierarchical service path. Required when using query-style context (instead of FIWARE headers).                    | `/servicePath`           |
+| `outputType`  | ✓        | Output format for query-style context. Allowed values: `json`, `ndjson`, `csv`, `xls`, `cda`, `sql`. Default: `ndjson`. | `csv`                    |
+| SQL params    | ✓        | Only with SQL output: `sqlTable`, `sqlSchema`, `sqlHypertable` and `sqlFormat`. See [SQL output](#sql-output).          | `sqlFormat=copy`         |
+| DA params     | ✓        | DA-specific parameters declared in `params`.                                                                            | `pattern=%25nosignal%25` |
 
 _**Request headers**_
 
-| Header               | Optional | Description                                                                                                                                                                                                                                                                                                 | Example            |
-| -------------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------ |
-| `Fiware-Service`     | ✓        | Tenant or service for header-style context.                                                                                                                                                                                                                                                                 | `trantor`          |
-| `Fiware-ServicePath` | ✓        | NGSI hierarchical service path for header-style context.                                                                                                                                                                                                                                                    | `/servicePath`     |
-| `Accept`             | ✓        | Response format for header-style context, negotiated via standard HTTP content negotiation. Allowed values: `application/json`, `application/x-ndjson`, `text/csv`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (or `application/vnd.ms-excel`), `application/vnd.fiware.cda+json`. | `application/json` |
+| Header               | Optional | Description                                                                                                                                                                                                                                                                                                                    | Example            |
+| -------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------ |
+| `Fiware-Service`     | ✓        | Tenant or service for header-style context.                                                                                                                                                                                                                                                                                    | `trantor`          |
+| `Fiware-ServicePath` | ✓        | NGSI hierarchical service path for header-style context.                                                                                                                                                                                                                                                                       | `/servicePath`     |
+| `Accept`             | ✓        | Response format for header-style context, negotiated via standard HTTP content negotiation. Allowed values: `application/json`, `application/x-ndjson`, `text/csv`, `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` (or `application/vnd.ms-excel`), `application/vnd.fiware.cda+json`, `application/sql`. | `application/json` |
 
 See "Content negotiation and serialization notes" below for the request-style mixing and precedence rules.
 
@@ -2110,12 +2139,22 @@ This endpoint is the only way to read data from any FDA, cached or not. For an F
     limited by `FDA_MAX_CONCURRENT_FRESH_QUERIES` (`429 TooManyFreshQueries`).
 -   With `Accept: application/x-ndjson` and `Accept: text/csv`, results are streamed from the datasource using a cursor
     (PostgreSQL) or a chunked collection cursor (MongoDB).
+-   On PostgreSQL FDAs, results can also be downloaded as a restorable SQL script. See [SQL output](#sql-output).
 
 ```bash
 curl -i -X GET "http://localhost:8080/public/fdas/fda_live_alarms/das/defaultDataAccess/data" \
     -H "Fiware-Service: trantor" \
     -H "Fiware-ServicePath: /servicePath"
 ```
+
+##### SQL output
+
+Only-fresh PostgreSQL FDAs can also return the result as a SQL script, similar to `pg_dump` plain output, that recreates
+it as a table in PostgreSQL or TimescaleDB: `outputType=sql` (query-style) or `Accept: application/sql` (header-style),
+shaped with the `sqlTable`, `sqlSchema`, `sqlHypertable` and `sqlFormat` query parameters. Cached and MongoDB FDAs
+reject it with `400 UnsupportedOutputType`.
+
+👉 Full documentation available at: [`SQL output`](/doc/AdvancedTopics/sql_output.md)
 
 _**Response headers**_
 
@@ -2126,6 +2165,7 @@ _**Response headers**_
 | `csv`                      | `text/csv`                                                                                        | `text/csv; charset=utf-8`                                           | `attachment; filename="results.csv"`  |
 | `xls`                      | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` or `application/vnd.ms-excel` | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | `attachment; filename="results.xlsx"` |
 | `cda`                      | `application/vnd.fiware.cda+json`                                                                 | `application/json`                                                  | —                                     |
+| `sql`                      | `application/sql`                                                                                 | `application/sql; charset=utf-8`                                    | `attachment; filename="results.sql"`  |
 
 > Note: for `cda`, the response body follows the CDA-compatible JSON structure shown below, but the actual
 > `Content-Type` response header is `application/json`, not `application/vnd.fiware.cda+json`.
@@ -2140,6 +2180,8 @@ Depends on the resolved output format:
 -   `text/csv`: comma-separated values file. The first row contains column names. Values containing commas,
     double-quotes or newlines are quoted.
 -   spreadsheet MIME types: Excel workbook (`.xlsx` format, Office Open XML). The first row contains column names.
+-   `sql` (`application/sql`): SQL script that recreates the result as a table. See
+    [SQL output](/doc/AdvancedTopics/sql_output.md).
 -   `cda` (`application/vnd.fiware.cda+json`): CDA-compatible JSON structure:
 
 ```json
@@ -2175,7 +2217,9 @@ _**Content negotiation and serialization notes**_
 -   Numeric database values are returned as JSON numbers, including 64-bit and 128-bit integers beyond
     `Number.MAX_SAFE_INTEGER`, which keep all their digits. `DECIMAL` / `NUMERIC` values are returned as strings to
     preserve their exact scale. See [Numeric Precision](/doc/05_advanced_topics.md#numeric-precision).
--   With `Accept: text/csv` and `Accept: application/x-ndjson`, responses are streamed.
+-   With `Accept: text/csv`, `Accept: application/x-ndjson` and `Accept: application/sql`, responses are streamed.
+-   `sqlTable`, `sqlSchema`, `sqlHypertable` and `sqlFormat` are only accepted with SQL output (`400 BadRequest`
+    otherwise), and are not passed to the DA as params.
 
 _**Example Request (without DA parameters):**_
 

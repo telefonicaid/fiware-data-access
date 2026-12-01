@@ -29,7 +29,11 @@ import { CronExpressionParser } from 'cron-parser';
 
 import { FDAError } from '../fdaError.js';
 import { getBasicLogger } from './logger.js';
-import { VALID_VISIBILITIES_SET, DURATION_UNITS_MS } from '../constants.js';
+import {
+  VALID_VISIBILITIES_SET,
+  DURATION_UNITS_MS,
+  VALID_WINDOW_FETCH_SIZES,
+} from '../constants.js';
 import { getDownloadMetadata } from './downloadPolicy.js';
 const logger = getBasicLogger();
 
@@ -291,6 +295,43 @@ export function processFetchSize(fetchSize) {
   return { unit, amount };
 }
 
+export function parsePeriod(text) {
+  if (typeof text !== 'string') {
+    return undefined;
+  }
+
+  let period;
+  try {
+    period = processFetchSize(text.trim());
+  } catch {
+    return undefined;
+  }
+
+  if (!VALID_WINDOW_FETCH_SIZES.includes(period.unit) || period.amount < 1) {
+    return undefined;
+  }
+
+  return period;
+}
+
+export function shiftUTCDate(date, amount, unit) {
+  if (unit !== 'month' && unit !== 'year') {
+    return new Date(date.getTime() + amount * DURATION_UNITS_MS[unit]);
+  }
+
+  const result = new Date(date);
+  const day = result.getUTCDate();
+  result.setUTCDate(1);
+  result.setUTCMonth(
+    result.getUTCMonth() + (unit === 'year' ? amount * 12 : amount),
+  );
+  const lastDay = new Date(
+    Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0),
+  ).getUTCDate();
+  result.setUTCDate(Math.min(day, lastDay));
+  return result;
+}
+
 export function convertRefreshIntervalToMs(interval) {
   if (!interval || typeof interval !== 'string' || !interval.trim()) {
     return null;
@@ -366,19 +407,18 @@ export function stringifyCsvValue(value) {
   return String(normalizedValue);
 }
 
-export async function writeCsvLine(res, line) {
-  const ok = res.write(line);
+export async function writeTextChunk(res, text) {
+  const ok = res.write(text);
   if (!ok) {
     await new Promise((resolve) => res.once('drain', resolve));
   }
 }
 
 export async function writeNdjsonLine(res, row) {
-  const safeObj = normalizeForSerialization(row);
-  const ok = res.write(JSON.stringify(safeObj) + '\n');
-  if (!ok) {
-    await new Promise((resolve) => res.once('drain', resolve));
-  }
+  await writeTextChunk(
+    res,
+    JSON.stringify(normalizeForSerialization(row)) + '\n',
+  );
 }
 
 export async function writeCsvHeader(res, columnNames) {
@@ -386,7 +426,7 @@ export async function writeCsvHeader(res, columnNames) {
     return;
   }
 
-  await writeCsvLine(
+  await writeTextChunk(
     res,
     columnNames.map((columnName) => escapeCsvValue(columnName)).join(',') +
       '\n',
