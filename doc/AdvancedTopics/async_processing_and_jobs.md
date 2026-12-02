@@ -232,7 +232,46 @@ job=refresh-fda | service=trantor | servicePath=/public | fdaId=fda_alarms | dur
 PostgreSQL connections use TCP keepalive, so if the database host or the network goes down during a fetch, the fetch
 fails in a little over a minute instead of hanging.
 
-The lock belongs to a job, not to an FDA: two different jobs of the same FDA can still run at once.
+The lock of a job does not prevent two different jobs of the same FDA from running at once, for example its recurring
+refresh and its consistency refresh, or a manual refresh. That is what the FDA lock does.
+
+### FDA lock
+
+Every refresh of an FDA (`refresh-fda`, `refresh-fda-recurring` and `consistency-refresh-fda-recurring`) takes a lock on
+the FDA before it starts, so that only one refresh of the same FDA runs at a time, in any Fetcher. FDAs of another
+`fdaId`, `Fiware-ServicePath` or `Fiware-Service` are refreshed independently.
+
+-   The lock is the `fetchLock` field of the FDA document (`owner` and `expiresAt`). It is taken with an atomic update
+    of the FDA, together with its change to `fetching`, only if the FDA has no lock or its lock has expired.
+-   It is renewed while the refresh runs, like the lock of the job (every third of 10 minutes), and released in the same
+    write that sets the FDA `completed` or `failed`. If the process dies, the lock expires after 10 minutes and the next
+    refresh takes it.
+-   A refresh that finds the FDA locked fails with `FDABusy`, which is not reported in the FDA, and Agenda runs the same
+    job again after `FDA_FETCHER_BUSY_RETRY_MS` (30 seconds by default) until the FDA is free. No refresh is lost: a
+    manual refresh, the first fetch, an `onDemand` fetch, a consistency refresh and a recurring refresh all run after
+    the one in progress. The retry is logged as `INFO`:
+
+```
+op=refresh-fda | fdaId=fda_alarms | retryInMs=30000 | msg=FDA is being refreshed by another job, retrying later: refresh-fda
+```
+
+-   A retried recurring job moves its next run: a job repeated every `1 hour` that was retried 30 seconds later runs one
+    hour after that retry. Cron intervals are not affected.
+-   A refresh that has lost its lock (because it could not renew it for 10 minutes, for example with MongoDB
+    unreachable) checks it before publishing and is discarded with `FetchLockLost`, without publishing, without changing
+    the status of the FDA and without removing the temporary objects, which may belong to the refresh that now holds the
+    lock. If the lock is lost while the files are being published, after that check, the two refreshes can still publish
+    over each other.
+
+Other operations on the FDA do not take the lock:
+
+-   **Deletion** is already exclusive: an FDA can only be deleted when it is not being refreshed (`409 FDAProcessing`).
+    A refresh retried after the FDA was deleted finds it gone and ends without doing anything.
+-   **`clean-partition`** only removes partitions older than `windowSize`, which a refresh does not write.
+-   **Uploads** run a single job when the FDA is created, and an uploaded FDA cannot be refreshed.
+
+A refresh that hangs keeps the FDA lock, as it keeps the lock of its job, and the other refreshes of that FDA are
+retried until the Fetcher is restarted.
 
 ---
 
