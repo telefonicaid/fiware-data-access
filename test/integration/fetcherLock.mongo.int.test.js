@@ -41,6 +41,7 @@ jest.setTimeout(120000);
 const LOCK_LIFETIME_MS = 3000;
 const LONG_JOB_MS = LOCK_LIFETIME_MS * 1.6;
 const PROCESS_EVERY_MS = 200;
+const BUSY_RETRY_MS = 300;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -54,6 +55,11 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
   let running;
   let maxRunning;
   let getDurationMs;
+  let lockFDAs;
+  let busyRejections;
+  let failingFDAs;
+  let attempts;
+  const runningFDAs = new Set();
   const scope = { service: 'svcA', servicePath: '/public' };
   const agendaErrors = [];
   const logger = {
@@ -64,11 +70,27 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
   };
 
   async function runJob(fdaId) {
+    attempts[fdaId] = (attempts[fdaId] ?? 0) + 1;
+    if (failingFDAs.has(fdaId)) {
+      throw new Error(`fetch of ${fdaId} failed`);
+    }
+    if (lockFDAs && runningFDAs.has(fdaId)) {
+      busyRejections += 1;
+      throw Object.assign(new Error(`FDA ${fdaId} is busy`), {
+        status: 409,
+        type: 'FDABusy',
+      });
+    }
+    runningFDAs.add(fdaId);
     executions.push(fdaId);
     running += 1;
     maxRunning = Math.max(maxRunning, running);
-    await wait(getDurationMs(fdaId));
-    running -= 1;
+    try {
+      await wait(getDurationMs(fdaId));
+    } finally {
+      running -= 1;
+      runningFDAs.delete(fdaId);
+    }
   }
 
   async function waitFor(condition, timeoutMs = 30000) {
@@ -89,6 +111,10 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     running = 0;
     maxRunning = 0;
     getDurationMs = () => 100;
+    lockFDAs = false;
+    busyRejections = 0;
+    failingFDAs = new Set();
+    attempts = {};
     agendaErrors.length = 0;
     jest.clearAllMocks();
   }
@@ -107,7 +133,11 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
     await jest.unstable_mockModule('../../src/lib/fdaConfig.js', () => ({
       config: {
         mongo: { uri },
-        fetcher: { maxConcurrentRefreshJobs: 1, heartbeatIntervalMs: 0 },
+        fetcher: {
+          maxConcurrentRefreshJobs: 1,
+          heartbeatIntervalMs: 0,
+          busyRetryMs: BUSY_RETRY_MS,
+        },
       },
     }));
     await jest.unstable_mockModule('../../src/lib/fda.js', () => ({
@@ -252,5 +282,72 @@ describe('Job lock renewal with Agenda and MongoDB', () => {
       LOCK_LIFETIME_MS,
     );
     expect(executions).toEqual(['fdaOrphan']);
+  });
+
+  test('a refresh of an FDA that another job is refreshing is retried and runs after it', async () => {
+    lockFDAs = true;
+    getDurationMs = () => 1500;
+    const consistency = agenda.create('consistency-refresh-fda-recurring', {
+      ...scope,
+      fdaId: 'fdaShared',
+    });
+    consistency.repeatEvery('1 hour');
+    await consistency.save();
+    await waitFor(() => running === 1);
+
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaShared' });
+
+    await waitFor(() => executions.length === 2 && running === 0);
+    expect(executions).toEqual(['fdaShared', 'fdaShared']);
+    expect(maxRunning).toBe(1);
+    expect(busyRejections).toBeGreaterThan(0);
+    expect(logger.info).toHaveBeenCalledWith(
+      { fdaId: 'fdaShared', retryInMs: BUSY_RETRY_MS },
+      'FDA is being refreshed by another job, retrying later: refresh-fda',
+    );
+    await waitFor(
+      async () =>
+        (await collection.countDocuments({ name: 'refresh-fda' })) === 0,
+    );
+    expect(agendaErrors).toEqual([]);
+  });
+
+  test('a recurring refresh retried while its FDA was busy keeps its schedule', async () => {
+    lockFDAs = true;
+    getDurationMs = () => 1500;
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaScheduled' });
+    await waitFor(() => running === 1);
+
+    const recurring = agenda.create('refresh-fda-recurring', {
+      ...scope,
+      fdaId: 'fdaScheduled',
+    });
+    recurring.repeatEvery('1 hour');
+    await recurring.save();
+
+    await waitFor(() => executions.length === 2 && running === 0);
+    expect(busyRejections).toBeGreaterThan(0);
+    expect(maxRunning).toBe(1);
+
+    await waitFor(async () => (await lockedJobs()) === 0);
+    const stored = await collection.findOne({ name: 'refresh-fda-recurring' });
+    expect(stored.repeatInterval).toBe('1 hour');
+    expect(stored.nextRunAt.getTime()).toBeGreaterThan(
+      Date.now() + 59 * 60 * 1000,
+    );
+  });
+
+  test('a refresh that fails for another reason is not retried', async () => {
+    failingFDAs.add('fdaBroken');
+
+    await agenda.now('refresh-fda', { ...scope, fdaId: 'fdaBroken' });
+
+    await waitFor(async () => (await collection.countDocuments({})) === 0);
+    await wait(BUSY_RETRY_MS * 3);
+    expect(attempts).toEqual({ fdaBroken: 1 });
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.objectContaining({ fdaId: 'fdaBroken' }),
+      'Job failed: refresh-fda',
+    );
   });
 });
