@@ -23,9 +23,10 @@
 // criminal actions it may exercise to protect its rights.
 
 import { PassThrough, Transform } from 'node:stream';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { getAgenda } from './jobs.js';
+import { getAgenda, keepAlive } from './jobs.js';
 import {
   runPreparedStatement,
   runPreparedStatementStream,
@@ -73,6 +74,8 @@ import {
   updateFDASchema,
   updateFDAStorage,
   claimFDAForFetch,
+  renewFetchLock,
+  releaseFetchLock,
   claimFDAForDeletion,
   claimFDADownload,
   releaseFDADownload,
@@ -134,6 +137,7 @@ import {
   UNKNOWN_COLUMN_TYPE,
   FDA_REFRESH_IN_PROGRESS_STATUSES,
   FDA_ON_DEMAND_PENDING_TIMEOUT_MS,
+  FETCH_LOCK_LEASE_MS,
 } from './constants.js';
 const logger = getBasicLogger();
 const TIME_COLUMN_NAME_PATTERN = /^\w+$/;
@@ -2264,11 +2268,9 @@ export async function processFDAAsync(
   datasourceId = DEFAULT_DATASOURCE_ID,
   scheduledRefresh,
 ) {
-  const startedAt = Date.now();
-  const storagePath = getFDAStoragePath(fdaId, servicePath);
-  const bucketName = getBucketNameFromService(service);
+  const fetchLock = { service, fdaId, servicePath, owner: randomUUID() };
 
-  const claimed = await claimFDAForFetch({ service, fdaId, servicePath });
+  const claimed = await claimFDAForFetch(fetchLock);
   if (!claimed) {
     logger.info(
       { fdaId, service, servicePath },
@@ -2276,6 +2278,41 @@ export async function processFDAAsync(
     );
     return;
   }
+
+  try {
+    await keepAlive(
+      () => renewFetchLockWhileRunning(fetchLock),
+      FETCH_LOCK_LEASE_MS / 3,
+      () =>
+        refreshClaimedFDA(fetchLock, {
+          query,
+          timeColumn,
+          refreshPolicy,
+          objStgConf,
+          datasourceId,
+          scheduledRefresh,
+        }),
+    );
+  } finally {
+    await releaseFetchLockSafely(fetchLock);
+  }
+}
+
+async function refreshClaimedFDA(
+  fetchLock,
+  {
+    query,
+    timeColumn,
+    refreshPolicy,
+    objStgConf,
+    datasourceId,
+    scheduledRefresh,
+  },
+) {
+  const { service, fdaId, servicePath, owner } = fetchLock;
+  const startedAt = Date.now();
+  const storagePath = getFDAStoragePath(fdaId, servicePath);
+  const bucketName = getBucketNameFromService(service);
 
   try {
     let storedFDA;
@@ -2324,31 +2361,84 @@ export async function processFDAAsync(
       timeColumn,
       objStgConf,
       schemaChange?.schema,
+      fetchLock,
     );
 
     await refreshFDASchemaFromStorage(service, fdaId, servicePath, objStgConf);
     await measureFDAStorageSafely(service, fdaId, servicePath);
 
-    await updateFDAStatus({
+    const completed = await updateFDAStatus({
       service,
       fdaId,
       servicePath,
       status: 'completed',
       progress: 100,
       lastRefresh: { durationMs: Date.now() - startedAt, bytesFetched },
+      fetchLockOwner: owner,
     });
+    if (!completed) {
+      logger.warn(
+        { fdaId, service, servicePath },
+        'FDA fetch lock lost after publishing; the status is left to the refresh that holds it',
+      );
+    }
   } catch (error) {
+    if (error instanceof FDAError && error.type === 'FetchLockLost') {
+      throw error;
+    }
     const err = storageQuotaErrorFor(error, bucketName) ?? error;
-    await updateFDAStatus({
+    const failed = await updateFDAStatus({
       service,
       fdaId,
       servicePath,
       status: 'failed',
       progress: 0,
       error: err.message,
+      fetchLockOwner: owner,
     });
-    await cleanFailedFetchObjects(bucketName, storagePath);
+    if (failed) {
+      await cleanFailedFetchObjects(bucketName, storagePath);
+    }
     throw err;
+  }
+}
+
+async function renewFetchLockWhileRunning(fetchLock) {
+  const { service, fdaId, servicePath } = fetchLock;
+  try {
+    if (!(await renewFetchLock(fetchLock))) {
+      logger.warn(
+        { fdaId, service, servicePath },
+        'FDA fetch lock lost while refreshing',
+      );
+    }
+  } catch (err) {
+    logger.warn(
+      { err, fdaId, service, servicePath },
+      'Could not renew FDA fetch lock',
+    );
+  }
+}
+
+async function assertFetchLockOwned(fetchLock) {
+  if (!(await renewFetchLock(fetchLock))) {
+    throw new FDAError(
+      409,
+      'FetchLockLost',
+      `FDA ${fetchLock.fdaId} is now refreshed by another job; this refresh is discarded before publishing.`,
+    );
+  }
+}
+
+async function releaseFetchLockSafely(fetchLock) {
+  const { service, fdaId, servicePath } = fetchLock;
+  try {
+    await releaseFetchLock(fetchLock);
+  } catch (err) {
+    logger.warn(
+      { err, fdaId, service, servicePath },
+      'Could not release FDA fetch lock; it will expire',
+    );
   }
 }
 
@@ -2949,6 +3039,7 @@ async function uploadTableToObjStg(
   timeColumn,
   objStgConf,
   rebuildSchema,
+  fetchLock,
 ) {
   const s3Client = getS3Client(
     `${config.objstg.protocol}://${config.objstg.endpoint}`,
@@ -3019,6 +3110,7 @@ async function uploadTableToObjStg(
       );
     }
 
+    await assertFetchLockOwned(fetchLock);
     await dropFile(s3Client, bucket, `${path}.csv`);
 
     if (objStgConf?.partition) {
