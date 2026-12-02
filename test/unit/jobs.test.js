@@ -137,6 +137,80 @@ describe('jobs', () => {
     expect(agendaInstance.drain).not.toHaveBeenCalled();
   });
 
+  describe('keepAlive', () => {
+    beforeEach(() => {
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    test('renews at every interval while the work runs and stops when it ends', async () => {
+      const { keepAlive } = await loadJobsModule();
+      const renew = jest.fn().mockResolvedValue(undefined);
+      let finishWork;
+      const running = keepAlive(
+        renew,
+        1000,
+        () =>
+          new Promise((resolve) => {
+            finishWork = resolve;
+          }),
+      );
+
+      await jest.advanceTimersByTimeAsync(3500);
+      expect(renew).toHaveBeenCalledTimes(3);
+
+      finishWork('done');
+      await expect(running).resolves.toBe('done');
+      await jest.advanceTimersByTimeAsync(3000);
+      expect(renew).toHaveBeenCalledTimes(3);
+    });
+
+    test('a renewal that rejects is logged and does not fail the work', async () => {
+      const { keepAlive } = await loadJobsModule();
+      const error = new Error('mongo down');
+      const renew = jest
+        .fn()
+        .mockRejectedValueOnce(error)
+        .mockResolvedValue(undefined);
+      let finishWork;
+      const running = keepAlive(
+        renew,
+        1000,
+        () =>
+          new Promise((resolve) => {
+            finishWork = resolve;
+          }),
+      );
+
+      await jest.advanceTimersByTimeAsync(2500);
+      finishWork('done');
+
+      await expect(running).resolves.toBe('done');
+      expect(renew).toHaveBeenCalledTimes(2);
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        { err: error },
+        '[Jobs] Renewal failed',
+      );
+    });
+
+    test('propagates the error of the work and stops renewing', async () => {
+      const { keepAlive } = await loadJobsModule();
+      const renew = jest.fn().mockResolvedValue(undefined);
+
+      await expect(
+        keepAlive(renew, 1000, async () => {
+          throw new Error('fetch failed');
+        }),
+      ).rejects.toThrow('fetch failed');
+      await jest.advanceTimersByTimeAsync(3000);
+
+      expect(renew).not.toHaveBeenCalled();
+    });
+  });
+
   describe('keepJobLocked', () => {
     let keepJobLocked;
     let job;

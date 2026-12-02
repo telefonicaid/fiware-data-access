@@ -284,6 +284,82 @@ describe('fetcher', () => {
       },
     });
 
+    const busy = () =>
+      Object.assign(new Error('FDA fdaA is already being refreshed'), {
+        status: 409,
+        type: 'FDABusy',
+      });
+    const refreshJobs = [
+      'refresh-fda',
+      'refresh-fda-recurring',
+      'consistency-refresh-fda-recurring',
+    ];
+
+    test.each(refreshJobs)(
+      '%s rethrows FDABusy so that Agenda retries it',
+      async (jobName) => {
+        const { startFetcher } = await loadFetcherModule();
+        const error = busy();
+        processFDAAsyncMock.mockRejectedValueOnce(error);
+        await startFetcher();
+
+        await expect(getHandler(jobName)(buildJob(jobName))).rejects.toBe(
+          error,
+        );
+
+        expect(childLoggerMock.info).toHaveBeenCalledWith(
+          { fdaId: 'fdaA', retryInMs: 30000 },
+          'FDA is being refreshed by another job, retrying later: refresh-fda',
+        );
+        expect(childLoggerMock.error).not.toHaveBeenCalled();
+      },
+    );
+
+    test.each(refreshJobs)(
+      '%s is retried after FDA_FETCHER_BUSY_RETRY_MS only while the FDA is busy',
+      async (jobName) => {
+        const { startFetcher } = await loadFetcherModule();
+        await startFetcher();
+
+        const [, , { backoff }] = agendaMock.define.mock.calls.find(
+          ([name]) => name === jobName,
+        );
+
+        expect(backoff({ attempt: 1, error: busy() })).toBe(30000);
+        expect(backoff({ attempt: 50, error: busy() })).toBe(30000);
+        expect(backoff({ attempt: 1, error: new Error('boom') })).toBeNull();
+      },
+    );
+
+    test('other refresh errors are logged and not retried', async () => {
+      const { startFetcher } = await loadFetcherModule();
+      processFDAAsyncMock.mockRejectedValueOnce(new Error('boom'));
+      await startFetcher();
+
+      await expect(
+        getHandler('refresh-fda-recurring')(buildJob('refresh-fda-recurring')),
+      ).resolves.toBeUndefined();
+
+      expect(childLoggerMock.error).toHaveBeenCalledWith(
+        expect.objectContaining({ fdaId: 'fdaA' }),
+        'Job failed: refresh-fda',
+      );
+    });
+
+    test.each(['clean-partition', 'clean-partition-recurring', 'upload-fda'])(
+      '%s is not retried by Agenda',
+      async (jobName) => {
+        const { startFetcher } = await loadFetcherModule();
+        await startFetcher();
+
+        const [, , options] = agendaMock.define.mock.calls.find(
+          ([name]) => name === jobName,
+        );
+
+        expect(options?.backoff).toBeUndefined();
+      },
+    );
+
     test.each([
       ['refresh-fda-recurring', 'recurring'],
       ['consistency-refresh-fda-recurring', 'consistency'],
