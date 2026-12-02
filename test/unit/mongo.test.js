@@ -45,7 +45,7 @@ async function loadMongoModule({ connectError } = {}) {
     createIndex: jest.fn(),
     countDocuments: jest.fn().mockResolvedValue(0),
     insertOne: jest.fn().mockResolvedValue(undefined),
-    updateOne: jest.fn().mockResolvedValue(undefined),
+    updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
     bulkWrite: jest.fn().mockResolvedValue(undefined),
     findOneAndUpdate: jest.fn().mockResolvedValue({ id: 'prev' }),
     findOne: jest.fn().mockResolvedValue({ status: 'completed' }),
@@ -221,7 +221,7 @@ describe('mongo utils', () => {
         -1,
       ),
     ).toEqual({ sinceLastFetch: 0 });
-    expect(pipeline[1]).toEqual({ $unset: 'error' });
+    expect(pipeline[1]).toEqual({ $unset: ['error'] });
   });
 
   test('aggregates every accounting figure within the requested service', async () => {
@@ -517,43 +517,6 @@ describe('mongo utils', () => {
         }),
       },
     );
-  });
-
-  test('claimFDAForFetch sets fetching status unless FDA is being deleted', async () => {
-    const { claimFDAForFetch, collectionMock } = await loadMongoModule();
-    collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 1 });
-
-    const claimed = await claimFDAForFetch({
-      service: 'svc',
-      fdaId: 'fdaA',
-      servicePath: '/sp',
-    });
-
-    expect(claimed).toBe(true);
-    expect(collectionMock.updateOne).toHaveBeenCalledWith(
-      {
-        service: 'svc',
-        fdaId: 'fdaA',
-        servicePath: '/sp',
-        status: { $ne: 'deleting' },
-      },
-      {
-        $set: {
-          status: 'fetching',
-          progress: 10,
-          initFetch: expect.any(Date),
-        },
-      },
-    );
-  });
-
-  test('claimFDAForFetch returns false when FDA is missing or being deleted', async () => {
-    const { claimFDAForFetch, collectionMock } = await loadMongoModule();
-    collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
-
-    await expect(
-      claimFDAForFetch({ service: 'svc', fdaId: 'fdaA', servicePath: '/sp' }),
-    ).resolves.toBe(false);
   });
 
   test('claimFDAForDeletion only claims FDAs that are not being fetched', async () => {

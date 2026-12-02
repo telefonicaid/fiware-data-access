@@ -89,6 +89,8 @@ const mongoMocks = {
   updateFDAStorage: jest.fn(),
   updateFDAFields: jest.fn(),
   claimFDAForFetch: jest.fn(),
+  renewFetchLock: jest.fn().mockResolvedValue(true),
+  releaseFetchLock: jest.fn().mockResolvedValue(undefined),
   claimFDAForDeletion: jest.fn(),
   claimFDADownload: jest.fn(),
   releaseFDADownload: jest.fn(),
@@ -108,10 +110,12 @@ const mongoMocks = {
 
 const jobsMocks = {
   getAgenda: jest.fn(),
+  keepAlive: jest.fn((_renew, _intervalMs, work) => work()),
 };
 
 await jest.unstable_mockModule('../../src/lib/jobs.js', () => ({
   getAgenda: jobsMocks.getAgenda,
+  keepAlive: jobsMocks.keepAlive,
 }));
 
 await jest.unstable_mockModule('../../src/lib/utils/db.js', () => ({
@@ -169,6 +173,8 @@ await jest.unstable_mockModule('../../src/lib/utils/mongo.js', () => ({
   updateFDAStorage: mongoMocks.updateFDAStorage,
   updateFDAFields: mongoMocks.updateFDAFields,
   claimFDAForFetch: mongoMocks.claimFDAForFetch,
+  renewFetchLock: mongoMocks.renewFetchLock,
+  releaseFetchLock: mongoMocks.releaseFetchLock,
   claimFDAForDeletion: mongoMocks.claimFDAForDeletion,
   claimFDADownload: mongoMocks.claimFDADownload,
   releaseFDADownload: mongoMocks.releaseFDADownload,
@@ -4750,8 +4756,9 @@ describe('processFDAAsync', () => {
     dbMocks.releaseDBConnection.mockResolvedValue(undefined);
     dbMocks.toParquet.mockResolvedValue(undefined);
     pgMocks.uploadTable.mockResolvedValue(undefined);
-    mongoMocks.updateFDAStatus.mockResolvedValue(undefined);
+    mongoMocks.updateFDAStatus.mockResolvedValue(true);
     mongoMocks.claimFDAForFetch.mockResolvedValue(true);
+    mongoMocks.renewFetchLock.mockResolvedValue(true);
     mongoMocks.retrieveDatasource.mockResolvedValue({
       datasourceId: 'default',
       type: 'postgres',
@@ -4772,6 +4779,7 @@ describe('processFDAAsync', () => {
       service: 'svc',
       fdaId: 'fda1',
       servicePath: '/servicepath',
+      owner: expect.any(String),
     });
 
     expect(mongoMocks.updateFDAStatus).toHaveBeenNthCalledWith(1, {
@@ -4804,6 +4812,7 @@ describe('processFDAAsync', () => {
       status: 'completed',
       progress: 100,
       lastRefresh: { durationMs: expect.any(Number), bytesFetched: 0 },
+      fetchLockOwner: expect.any(String),
     });
   });
 
@@ -5253,6 +5262,7 @@ describe('processFDAAsync', () => {
       status: 'completed',
       progress: 100,
       lastRefresh: { durationMs: expect.any(Number), bytesFetched: 0 },
+      fetchLockOwner: expect.any(String),
     });
   });
 
@@ -5333,6 +5343,7 @@ describe('processFDAAsync', () => {
       status: 'failed',
       progress: 0,
       error: 'upload failed',
+      fetchLockOwner: expect.any(String),
     });
     expect(awsMocks.getS3Client).toHaveBeenCalled();
     expect(awsMocks.dropFile).toHaveBeenCalledWith(
@@ -5363,6 +5374,7 @@ describe('processFDAAsync', () => {
       status: 'failed',
       progress: 0,
       error: expect.stringContaining('Storage quota exceeded for bucket "svc"'),
+      fetchLockOwner: expect.any(String),
     });
     expect(awsMocks.dropFile).toHaveBeenCalledWith(
       {},
