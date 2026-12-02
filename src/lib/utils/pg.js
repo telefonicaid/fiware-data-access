@@ -39,6 +39,7 @@ pg.types.setTypeParser(pg.types.builtins.INT8, (value) =>
 );
 const logger = getBasicLogger();
 const pools = new Map();
+const PG_KEEPALIVE_INITIAL_DELAY_MS = 60 * 1000;
 
 function getPoolKey(username, password, host, port, database) {
   return JSON.stringify({ username, password, host, port, database });
@@ -108,10 +109,18 @@ export function getPgPool(username, password, host, port, database) {
     min: 0,
     idleTimeoutMillis: config.pg.pool.idleTimeoutMillis,
     connectionTimeoutMillis: config.pg.pool.connectionTimeoutMillis,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: PG_KEEPALIVE_INITIAL_DELAY_MS,
   });
 
   pool.on('error', (err) => {
     logger.error({ err, database }, 'PostgreSQL pool error');
+  });
+
+  pool.on('connect', (client) => {
+    client.on('error', (err) => {
+      logger.warn({ err, database }, 'PostgreSQL connection error');
+    });
   });
 
   pools.set(key, { pool, idleTimer: null });

@@ -63,6 +63,7 @@ import { registerUploadFdasIntegrationTests } from './suites/uploadFdas.integrat
 import { registerStorageCleanupIntegrationTests } from './suites/storageCleanup.integration.tests.js';
 import { registerStorageQuotaIntegrationTests } from './suites/storageQuota.integration.tests.js';
 import { registerFdaAccoutingIntegrationTests } from './suites/fdaAccounting.integration.tests.js';
+import { registerPgConnectionLossIntegrationTests } from './suites/pgConnectionLoss.integration.tests.js';
 import { registerLazyFdasIntegrationTests } from './suites/lazyFdas.integration.tests.js';
 import {
   httpReq,
@@ -711,6 +712,17 @@ export function runFDAIntegrationSuite({ mode, label }) {
       visibility,
       httpReq,
       onDemandWaitTimeoutMs: ON_DEMAND_WAIT_TIMEOUT_MS,
+    });
+
+    registerPgConnectionLossIntegrationTests({
+      getBaseUrl: () => baseUrl,
+      getPgHost: () => pgHost,
+      getPgPort: () => pgPort,
+      service,
+      servicePath,
+      visibility,
+      httpReq,
+      waitUntilFDACompleted,
     });
   });
 }

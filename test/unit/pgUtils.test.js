@@ -30,6 +30,7 @@ import {
   jest,
   test,
 } from '@jest/globals';
+import { EventEmitter } from 'node:events';
 import { FDAError } from '../../src/lib/fdaError.js';
 
 let currentClient;
@@ -61,6 +62,7 @@ const pipelineMock = jest.fn(async () => undefined);
 const loggerMock = {
   debug: jest.fn(),
   info: jest.fn(),
+  warn: jest.fn(),
 };
 
 await jest.unstable_mockModule('pg', () => ({
@@ -734,12 +736,41 @@ describe('pg utils', () => {
       min: 0,
       idleTimeoutMillis: config.pg.pool.idleTimeoutMillis,
       connectionTimeoutMillis: config.pg.pool.connectionTimeoutMillis,
+      keepAlive: true,
+      keepAliveInitialDelayMillis: 60000,
     });
     expect(loggerMock.debug).toHaveBeenCalledWith(
       'Upload completed successfully',
     );
     expect(stream.destroy).not.toHaveBeenCalled();
     expect(currentClient.release).toHaveBeenCalledTimes(1);
+  });
+
+  test('a connection error on a client in use is logged instead of crashing the process', async () => {
+    currentClient.query.mockResolvedValue({ rows: [] });
+    await runPgQuery(
+      {
+        username: 'u',
+        password: 'p',
+        host: 'h',
+        port: 5432,
+        database: 'svc_db_conn_error',
+      },
+      'SELECT 1',
+    );
+    const [, onConnect] = currentPool.on.mock.calls.find(
+      ([event]) => event === 'connect',
+    );
+    const client = new EventEmitter();
+    const error = new Error('read ETIMEDOUT');
+
+    onConnect(client);
+
+    expect(() => client.emit('error', error)).not.toThrow();
+    expect(loggerMock.warn).toHaveBeenCalledWith(
+      { err: error, database: 'svc_db_conn_error' },
+      'PostgreSQL connection error',
+    );
   });
 
   test('closePgPools closes all created pools', async () => {

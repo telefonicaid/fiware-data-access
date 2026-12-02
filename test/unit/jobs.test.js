@@ -22,9 +22,20 @@
 // provided in both Spanish and international law. TSOL reserves any civil or
 // criminal actions it may exercise to protect its rights.
 
-import { describe, expect, jest, test } from '@jest/globals';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  jest,
+  test,
+} from '@jest/globals';
+
+const LOCK_LIFETIME_MS = 9000;
+const RENEWAL_INTERVAL_MS = LOCK_LIFETIME_MS / 3;
 
 const agendaInstance = {
+  definitions: { 'refresh-fda': { lockLifetime: LOCK_LIFETIME_MS } },
   on: jest.fn(),
   drain: jest.fn().mockResolvedValue(undefined),
 };
@@ -32,6 +43,7 @@ const agendaInstance = {
 const loggerMock = {
   error: jest.fn(),
   info: jest.fn(),
+  warn: jest.fn(),
 };
 
 const agendaCtorMock = jest.fn(() => agendaInstance);
@@ -46,6 +58,7 @@ async function loadJobsModule() {
   agendaInstance.drain.mockClear();
   loggerMock.error.mockClear();
   loggerMock.info.mockClear();
+  loggerMock.warn.mockClear();
 
   await jest.unstable_mockModule('agenda', () => ({
     Agenda: agendaCtorMock,
@@ -122,5 +135,144 @@ describe('jobs', () => {
     await shutdownAgenda();
 
     expect(agendaInstance.drain).not.toHaveBeenCalled();
+  });
+
+  describe('keepJobLocked', () => {
+    let keepJobLocked;
+    let job;
+    let finishWork;
+    let failWork;
+
+    beforeEach(async () => {
+      const jobs = await loadJobsModule();
+      jobs.initAgenda();
+      keepJobLocked = jobs.keepJobLocked;
+      job = {
+        attrs: {
+          name: 'refresh-fda',
+          data: { service: 'svcA', servicePath: '/public', fdaId: 'fdaA' },
+        },
+        touch: jest.fn().mockResolvedValue(undefined),
+      };
+      jest.useFakeTimers();
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    const pendingWork = () =>
+      new Promise((resolve, reject) => {
+        finishWork = resolve;
+        failWork = reject;
+      });
+
+    test('renews the lock once, before starting, for a short job', async () => {
+      const work = jest.fn(async () => {
+        expect(job.touch).toHaveBeenCalledTimes(1);
+        return 'done';
+      });
+
+      await expect(keepJobLocked(job, work)).resolves.toBe('done');
+      await jest.advanceTimersByTimeAsync(LOCK_LIFETIME_MS);
+
+      expect(work).toHaveBeenCalledTimes(1);
+      expect(job.touch).toHaveBeenCalledTimes(1);
+      expect(loggerMock.info).not.toHaveBeenCalled();
+    });
+
+    test('a failed renewal before starting does not prevent the job from running', async () => {
+      job.touch.mockRejectedValueOnce(new Error('mongo down'));
+
+      await expect(keepJobLocked(job, async () => 'done')).resolves.toBe(
+        'done',
+      );
+
+      expect(loggerMock.warn).toHaveBeenCalledTimes(1);
+    });
+
+    test('renews the lock three times per lock lifetime while the job runs', async () => {
+      const running = keepJobLocked(job, pendingWork);
+
+      await jest.advanceTimersByTimeAsync(LOCK_LIFETIME_MS * 2);
+
+      expect(job.touch).toHaveBeenCalledTimes(7);
+      expect(loggerMock.info).toHaveBeenCalledWith(
+        {
+          job: 'refresh-fda',
+          service: 'svcA',
+          servicePath: '/public',
+          fdaId: 'fdaA',
+          durationMs: RENEWAL_INTERVAL_MS,
+        },
+        '[Jobs] Job still running, lock renewed',
+      );
+
+      finishWork();
+      await running;
+    });
+
+    test('stops renewing when the job finishes', async () => {
+      const running = keepJobLocked(job, pendingWork);
+      await jest.advanceTimersByTimeAsync(RENEWAL_INTERVAL_MS);
+      finishWork();
+      await running;
+
+      await jest.advanceTimersByTimeAsync(LOCK_LIFETIME_MS);
+
+      expect(job.touch).toHaveBeenCalledTimes(2);
+    });
+
+    test('stops renewing and propagates the error when the job fails', async () => {
+      const running = keepJobLocked(job, pendingWork);
+      const rejection = expect(running).rejects.toThrow('fetch failed');
+      await jest.advanceTimersByTimeAsync(RENEWAL_INTERVAL_MS);
+      failWork(new Error('fetch failed'));
+      await rejection;
+
+      await jest.advanceTimersByTimeAsync(LOCK_LIFETIME_MS);
+
+      expect(job.touch).toHaveBeenCalledTimes(2);
+    });
+
+    test('a failed renewal is logged and retried without failing the job', async () => {
+      const error = new Error('mongo down');
+      job.touch.mockResolvedValueOnce(undefined).mockRejectedValueOnce(error);
+      const running = keepJobLocked(job, pendingWork);
+
+      await jest.advanceTimersByTimeAsync(RENEWAL_INTERVAL_MS * 2);
+
+      expect(loggerMock.warn).toHaveBeenCalledWith(
+        expect.objectContaining({ fdaId: 'fdaA', err: error }),
+        '[Jobs] Could not renew job lock',
+      );
+      expect(job.touch).toHaveBeenCalledTimes(3);
+
+      finishWork('done');
+      await expect(running).resolves.toBe('done');
+    });
+
+    test('waits for the renewal in flight before finishing and does not overlap renewals', async () => {
+      let finishTouch;
+      job.touch.mockResolvedValueOnce(undefined).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            finishTouch = resolve;
+          }),
+      );
+      const onFinish = jest.fn();
+      const running = keepJobLocked(job, pendingWork).then(onFinish);
+
+      await jest.advanceTimersByTimeAsync(LOCK_LIFETIME_MS);
+      expect(job.touch).toHaveBeenCalledTimes(2);
+
+      finishWork();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(onFinish).not.toHaveBeenCalled();
+
+      finishTouch();
+      await running;
+      expect(onFinish).toHaveBeenCalledTimes(1);
+    });
   });
 });
