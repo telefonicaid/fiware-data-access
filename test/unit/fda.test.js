@@ -89,6 +89,8 @@ const mongoMocks = {
   updateFDAStorage: jest.fn(),
   updateFDAFields: jest.fn(),
   claimFDAForFetch: jest.fn(),
+  renewFetchLock: jest.fn().mockResolvedValue(true),
+  releaseFetchLock: jest.fn().mockResolvedValue(undefined),
   claimFDAForDeletion: jest.fn(),
   claimFDADownload: jest.fn(),
   releaseFDADownload: jest.fn(),
@@ -108,10 +110,12 @@ const mongoMocks = {
 
 const jobsMocks = {
   getAgenda: jest.fn(),
+  keepAlive: jest.fn((_renew, _intervalMs, work) => work()),
 };
 
 await jest.unstable_mockModule('../../src/lib/jobs.js', () => ({
   getAgenda: jobsMocks.getAgenda,
+  keepAlive: jobsMocks.keepAlive,
 }));
 
 await jest.unstable_mockModule('../../src/lib/utils/db.js', () => ({
@@ -169,6 +173,8 @@ await jest.unstable_mockModule('../../src/lib/utils/mongo.js', () => ({
   updateFDAStorage: mongoMocks.updateFDAStorage,
   updateFDAFields: mongoMocks.updateFDAFields,
   claimFDAForFetch: mongoMocks.claimFDAForFetch,
+  renewFetchLock: mongoMocks.renewFetchLock,
+  releaseFetchLock: mongoMocks.releaseFetchLock,
   claimFDAForDeletion: mongoMocks.claimFDAForDeletion,
   claimFDADownload: mongoMocks.claimFDADownload,
   releaseFDADownload: mongoMocks.releaseFDADownload,
@@ -4750,8 +4756,9 @@ describe('processFDAAsync', () => {
     dbMocks.releaseDBConnection.mockResolvedValue(undefined);
     dbMocks.toParquet.mockResolvedValue(undefined);
     pgMocks.uploadTable.mockResolvedValue(undefined);
-    mongoMocks.updateFDAStatus.mockResolvedValue(undefined);
+    mongoMocks.updateFDAStatus.mockResolvedValue(true);
     mongoMocks.claimFDAForFetch.mockResolvedValue(true);
+    mongoMocks.renewFetchLock.mockResolvedValue(true);
     mongoMocks.retrieveDatasource.mockResolvedValue({
       datasourceId: 'default',
       type: 'postgres',
@@ -4772,6 +4779,7 @@ describe('processFDAAsync', () => {
       service: 'svc',
       fdaId: 'fda1',
       servicePath: '/servicepath',
+      owner: expect.any(String),
     });
 
     expect(mongoMocks.updateFDAStatus).toHaveBeenNthCalledWith(1, {
@@ -4804,6 +4812,7 @@ describe('processFDAAsync', () => {
       status: 'completed',
       progress: 100,
       lastRefresh: { durationMs: expect.any(Number), bytesFetched: 0 },
+      fetchLockOwner: expect.any(String),
     });
   });
 
@@ -5253,6 +5262,7 @@ describe('processFDAAsync', () => {
       status: 'completed',
       progress: 100,
       lastRefresh: { durationMs: expect.any(Number), bytesFetched: 0 },
+      fetchLockOwner: expect.any(String),
     });
   });
 
@@ -5333,6 +5343,7 @@ describe('processFDAAsync', () => {
       status: 'failed',
       progress: 0,
       error: 'upload failed',
+      fetchLockOwner: expect.any(String),
     });
     expect(awsMocks.getS3Client).toHaveBeenCalled();
     expect(awsMocks.dropFile).toHaveBeenCalledWith(
@@ -5363,6 +5374,7 @@ describe('processFDAAsync', () => {
       status: 'failed',
       progress: 0,
       error: expect.stringContaining('Storage quota exceeded for bucket "svc"'),
+      fetchLockOwner: expect.any(String),
     });
     expect(awsMocks.dropFile).toHaveBeenCalledWith(
       {},
@@ -8648,6 +8660,171 @@ describe('lazy and onDemand FDAs', () => {
     expect(agenda.now).toHaveBeenCalledWith(
       'clean-partition',
       expect.objectContaining({ windowSize: '1 week' }),
+    );
+  });
+});
+
+describe('processFDAAsync fetch lock', () => {
+  const requestLogger = {
+    info: jest.fn(),
+    warn: jest.fn(),
+    error: jest.fn(),
+    debug: jest.fn(),
+  };
+  const run = () =>
+    runWithLogger(requestLogger, () =>
+      processFDAAsync('fda1', 'SELECT 1', 'svc', '/servicepath'),
+    );
+  const ownerOfClaim = () => mongoMocks.claimFDAForFetch.mock.calls[0][0].owner;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    awsMocks.listObjects.mockReset().mockResolvedValue([]);
+    awsMocks.listObjectsWithSize.mockReset().mockResolvedValue([]);
+    awsMocks.getS3Client.mockReturnValue({});
+    awsMocks.dropFile.mockReset().mockResolvedValue(undefined);
+    awsMocks.moveObject.mockReset().mockResolvedValue(undefined);
+    dbMocks.getDBConnection.mockResolvedValue({});
+    dbMocks.releaseDBConnection.mockResolvedValue(undefined);
+    dbMocks.toParquet.mockResolvedValue(undefined);
+    pgMocks.uploadTable.mockReset().mockResolvedValue(undefined);
+    mongoMocks.updateFDAStatus.mockResolvedValue(true);
+    mongoMocks.claimFDAForFetch.mockResolvedValue(true);
+    mongoMocks.renewFetchLock.mockResolvedValue(true);
+    mongoMocks.releaseFetchLock.mockResolvedValue(undefined);
+    mongoMocks.retrieveDatasource.mockResolvedValue({
+      datasourceId: 'default',
+      type: 'postgres',
+      config: {},
+    });
+  });
+
+  test('keeps the lock alive during the refresh and releases it when it ends', async () => {
+    await run();
+
+    const owner = ownerOfClaim();
+    const lock = {
+      service: 'svc',
+      fdaId: 'fda1',
+      servicePath: '/servicepath',
+      owner,
+    };
+    expect(jobsMocks.keepAlive).toHaveBeenCalledWith(
+      expect.any(Function),
+      (10 * 60 * 1000) / 3,
+      expect.any(Function),
+    );
+    expect(mongoMocks.renewFetchLock).toHaveBeenCalledWith(lock);
+    expect(mongoMocks.updateFDAStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'completed', fetchLockOwner: owner }),
+    );
+    expect(mongoMocks.releaseFetchLock).toHaveBeenCalledWith(lock);
+  });
+
+  test('every refresh uses its own lock owner', async () => {
+    await run();
+    await run();
+
+    const [[first], [second]] = mongoMocks.claimFDAForFetch.mock.calls;
+    expect(first.owner).not.toBe(second.owner);
+  });
+
+  test('propagates FDABusy without fetching when another job holds the lock', async () => {
+    mongoMocks.claimFDAForFetch.mockRejectedValueOnce(
+      new FDAError(409, 'FDABusy', 'busy'),
+    );
+
+    await expect(run()).rejects.toMatchObject({ type: 'FDABusy' });
+
+    expect(pgMocks.uploadTable).not.toHaveBeenCalled();
+    expect(mongoMocks.updateFDAStatus).not.toHaveBeenCalled();
+  });
+
+  test('does nothing when the FDA no longer exists or is being deleted', async () => {
+    mongoMocks.claimFDAForFetch.mockResolvedValueOnce(false);
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(pgMocks.uploadTable).not.toHaveBeenCalled();
+    expect(jobsMocks.keepAlive).not.toHaveBeenCalled();
+  });
+
+  test('a refresh that lost its lock does not publish, clean or change the status', async () => {
+    mongoMocks.renewFetchLock.mockResolvedValueOnce(false);
+
+    await expect(run()).rejects.toMatchObject({
+      status: 409,
+      type: 'FetchLockLost',
+    });
+
+    expect(awsMocks.moveObject).not.toHaveBeenCalled();
+    expect(awsMocks.dropFile).not.toHaveBeenCalled();
+    expect(mongoMocks.updateFDAStatus).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'failed' }),
+    );
+    expect(mongoMocks.updateFDAStatus).not.toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'completed' }),
+    );
+    expect(mongoMocks.releaseFetchLock).toHaveBeenCalled();
+  });
+
+  test('a failed refresh that no longer owns the lock leaves the temporary objects alone', async () => {
+    pgMocks.uploadTable.mockRejectedValueOnce(new Error('upload failed'));
+    mongoMocks.updateFDAStatus.mockImplementation(({ status }) =>
+      Promise.resolve(status !== 'failed'),
+    );
+
+    await expect(run()).rejects.toThrow('upload failed');
+
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'failed',
+        fetchLockOwner: ownerOfClaim(),
+      }),
+    );
+    expect(awsMocks.dropFile).not.toHaveBeenCalled();
+  });
+
+  test('warns when the status of a published refresh cannot be completed because the lock was lost', async () => {
+    mongoMocks.updateFDAStatus.mockImplementation(({ status }) =>
+      Promise.resolve(status !== 'completed'),
+    );
+
+    await run();
+
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      { fdaId: 'fda1', service: 'svc', servicePath: '/servicepath' },
+      'FDA fetch lock lost after publishing; the status is left to the refresh that holds it',
+    );
+  });
+
+  test('a refresh completes even if its lock cannot be released', async () => {
+    mongoMocks.releaseFetchLock.mockRejectedValueOnce(new Error('mongo down'));
+
+    await expect(run()).resolves.toBeUndefined();
+
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ fdaId: 'fda1' }),
+      'Could not release FDA fetch lock; it will expire',
+    );
+  });
+
+  test('renewing the lock while running logs a lost or failed renewal without throwing', async () => {
+    await run();
+    const [renew] = jobsMocks.keepAlive.mock.calls[0];
+
+    mongoMocks.renewFetchLock.mockResolvedValueOnce(false);
+    await runWithLogger(requestLogger, renew);
+    mongoMocks.renewFetchLock.mockRejectedValueOnce(new Error('mongo down'));
+    await runWithLogger(requestLogger, renew);
+
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      { fdaId: 'fda1', service: 'svc', servicePath: '/servicepath' },
+      'FDA fetch lock lost while refreshing',
+    );
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ fdaId: 'fda1', err: expect.any(Error) }),
+      'Could not renew FDA fetch lock',
     );
   });
 });

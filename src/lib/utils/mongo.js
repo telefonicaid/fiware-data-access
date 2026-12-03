@@ -31,6 +31,7 @@ import {
   ALLOWED_MONGO_AGGREGATION_STAGES,
   NESTED_SUBPIPELINE_MONGO_STAGES,
   FDA_REFRESH_IN_PROGRESS_STATUSES,
+  FETCH_LOCK_LEASE_MS,
 } from '../constants.js';
 import { getMongoDeclaredColumns } from './mongoQuery.js';
 import { USAGE_SUM_FIELDS } from './usage.js';
@@ -734,11 +735,19 @@ export async function updateFDAStatus({
   progress,
   error = null,
   lastRefresh,
+  fetchLockOwner,
 }) {
   const collection = await getCollection();
+  const filter = {
+    service,
+    fdaId,
+    servicePath,
+    ...(fetchLockOwner && { 'fetchLock.owner': fetchLockOwner }),
+  };
+  const unsetLock = fetchLockOwner ? ['fetchLock'] : [];
 
   if (status === 'completed' && lastRefresh) {
-    await collection.updateOne({ service, fdaId, servicePath }, [
+    const result = await collection.updateOne(filter, [
       {
         $set: {
           status,
@@ -780,25 +789,28 @@ export async function updateFDAStatus({
           },
         },
       },
-      { $unset: 'error' },
+      { $unset: ['error', ...unsetLock] },
     ]);
-    return;
+    return result.matchedCount > 0;
   }
 
-  await collection.updateOne(
-    { service, fdaId, servicePath },
-    {
-      $set: {
-        progress,
-        ...(status !== undefined && { status }),
-        ...(status === 'fetching' && { initFetch: new Date() }),
-        ...(status === 'completed' && { lastFetch: new Date() }),
-        ...(status === 'failed' && { failedAt: new Date() }),
-        ...(error && { error }),
-      },
-      ...(status === 'completed' && { $unset: { error: '' } }),
-    },
+  const unset = Object.fromEntries(
+    [...(status === 'completed' ? ['error'] : []), ...unsetLock].map(
+      (field) => [field, ''],
+    ),
   );
+  const result = await collection.updateOne(filter, {
+    $set: {
+      progress,
+      ...(status !== undefined && { status }),
+      ...(status === 'fetching' && { initFetch: new Date() }),
+      ...(status === 'completed' && { lastFetch: new Date() }),
+      ...(status === 'failed' && { failedAt: new Date() }),
+      ...(error && { error }),
+    },
+    ...(Object.keys(unset).length > 0 && { $unset: unset }),
+  });
+  return result.matchedCount > 0;
 }
 
 export async function updateFDASchema(service, fdaId, servicePath, schema) {
@@ -811,15 +823,70 @@ export async function updateFDASchema(service, fdaId, servicePath, schema) {
   );
 }
 
-export async function claimFDAForFetch({ service, fdaId, servicePath }) {
+export async function claimFDAForFetch({ service, fdaId, servicePath, owner }) {
+  const collection = await getCollection();
+  const now = new Date();
+
+  const result = await collection.updateOne(
+    {
+      service,
+      fdaId,
+      servicePath,
+      status: { $ne: 'deleting' },
+      $or: [{ fetchLock: null }, { 'fetchLock.expiresAt': { $lte: now } }],
+    },
+    {
+      $set: {
+        status: 'fetching',
+        progress: 10,
+        initFetch: now,
+        fetchLock: {
+          owner,
+          expiresAt: new Date(now.getTime() + FETCH_LOCK_LEASE_MS),
+        },
+      },
+    },
+  );
+  if (result.matchedCount > 0) {
+    return true;
+  }
+
+  const fda = await collection.findOne(
+    { service, fdaId, servicePath },
+    { projection: { status: 1 } },
+  );
+  if (!fda || fda.status === 'deleting') {
+    return false;
+  }
+  throw new FDAError(
+    409,
+    'FDABusy',
+    `FDA ${fdaId} is already being refreshed by another job.`,
+  );
+}
+
+export async function renewFetchLock({ service, fdaId, servicePath, owner }) {
   const collection = await getCollection();
 
   const result = await collection.updateOne(
-    { service, fdaId, servicePath, status: { $ne: 'deleting' } },
-    { $set: { status: 'fetching', progress: 10, initFetch: new Date() } },
+    { service, fdaId, servicePath, 'fetchLock.owner': owner },
+    {
+      $set: {
+        'fetchLock.expiresAt': new Date(Date.now() + FETCH_LOCK_LEASE_MS),
+      },
+    },
   );
 
   return result.matchedCount > 0;
+}
+
+export async function releaseFetchLock({ service, fdaId, servicePath, owner }) {
+  const collection = await getCollection();
+
+  await collection.updateOne(
+    { service, fdaId, servicePath, 'fetchLock.owner': owner },
+    { $unset: { fetchLock: '' } },
+  );
 }
 
 export async function claimOnDemandRefresh({

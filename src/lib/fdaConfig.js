@@ -168,6 +168,12 @@ const envVarsSchema = {
       type: 'number',
       default: 60000,
     },
+    FDA_FETCHER_BUSY_RETRY_MS: {
+      type: 'integer',
+      minimum: 1,
+      maximum: 2147483647,
+      default: 30000,
+    },
     FDA_ACCESS_FLUSH_INTERVAL_MS: {
       type: 'integer',
       minimum: 1,
@@ -264,6 +270,7 @@ export const config = {
   },
   fetcher: {
     heartbeatIntervalMs: envVars.FDA_FETCHER_HEARTBEAT_INTERVAL_MS,
+    busyRetryMs: envVars.FDA_FETCHER_BUSY_RETRY_MS,
     maxConcurrentRefreshJobs: envVars.FDA_MAX_CONCURRENT_REFRESH_JOBS,
   },
   accessTracking: {

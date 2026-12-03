@@ -205,6 +205,162 @@ export function registerFdaLifecycleIntegrationTests({
       await client.close();
     });
 
+    test('PUT /fdas/:fdaId waits for the refresh that holds the FDA lock and then refreshes', async () => {
+      const baseUrl = getBaseUrl();
+      const client = new MongoClient(getMongoUri());
+      await client.connect();
+      const collection = client.db().collection('fdas');
+      const filter = { fdaId: fdaIdSleep, service };
+
+      try {
+        const before = await collection.findOne(filter);
+        await collection.updateOne(filter, {
+          $set: {
+            fetchLock: {
+              owner: 'another-refresh',
+              expiresAt: new Date(Date.now() + 60000),
+            },
+          },
+        });
+
+        const put = await httpReq({
+          method: 'PUT',
+          url: `${baseUrl}/${visibility}/fdas/${fdaIdSleep}`,
+          headers: { 'Fiware-Service': service },
+        });
+        expect(put.status).toBe(202);
+
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        const waiting = await collection.findOne(filter);
+        expect(waiting.status).toBe('fetching');
+        expect(waiting.fetchLock.owner).toBe('another-refresh');
+        expect(waiting.lastFetch).toEqual(before.lastFetch);
+
+        const exposed = await httpReq({
+          method: 'GET',
+          url: `${baseUrl}/${visibility}/fdas/${fdaIdSleep}`,
+          headers: { 'Fiware-Service': service },
+        });
+        expect(exposed.json.fetchLock).toBeUndefined();
+
+        await collection.updateOne(filter, { $unset: { fetchLock: '' } });
+        const refreshed = await waitUntilFDACompleted({
+          baseUrl,
+          service,
+          fdaId: fdaIdSleep,
+          timeout: 30000,
+        });
+
+        expect(refreshed.status).toBe('completed');
+        const after = await collection.findOne(filter);
+        expect(after.fetchLock).toBeUndefined();
+        expect(after.lastFetch.getTime()).toBeGreaterThan(
+          before.lastFetch.getTime(),
+        );
+      } finally {
+        await collection.updateOne(filter, { $unset: { fetchLock: '' } });
+        await client.close();
+      }
+    });
+
+    test('PUT /fdas/:fdaId takes over an expired FDA lock left by a Fetcher that died', async () => {
+      const baseUrl = getBaseUrl();
+      const client = new MongoClient(getMongoUri());
+      await client.connect();
+      const collection = client.db().collection('fdas');
+      const filter = { fdaId: fdaIdSleep, service };
+
+      try {
+        const before = await collection.findOne(filter);
+        await collection.updateOne(filter, {
+          $set: {
+            fetchLock: {
+              owner: 'dead-fetcher',
+              expiresAt: new Date(Date.now() - 1000),
+            },
+          },
+        });
+
+        const put = await httpReq({
+          method: 'PUT',
+          url: `${baseUrl}/${visibility}/fdas/${fdaIdSleep}`,
+          headers: { 'Fiware-Service': service },
+        });
+        expect(put.status).toBe(202);
+
+        const refreshed = await waitUntilFDACompleted({
+          baseUrl,
+          service,
+          fdaId: fdaIdSleep,
+          timeout: 30000,
+        });
+
+        expect(refreshed.status).toBe('completed');
+        const after = await collection.findOne(filter);
+        expect(after.fetchLock).toBeUndefined();
+        expect(after.lastFetch.getTime()).toBeGreaterThan(
+          before.lastFetch.getTime(),
+        );
+      } finally {
+        await collection.updateOne(filter, { $unset: { fetchLock: '' } });
+        await client.close();
+      }
+    });
+
+    test('a failed refresh releases the FDA lock and does not block the next refresh', async () => {
+      const baseUrl = getBaseUrl();
+      const failingFdaId = `${fdaIdSleep}_failing`;
+      const client = new MongoClient(getMongoUri());
+      await client.connect();
+      const collection = client.db().collection('fdas');
+      const filter = { fdaId: failingFdaId, service };
+      const fdaUrl = `${baseUrl}/${visibility}/fdas/${failingFdaId}`;
+      const headers = { 'Fiware-Service': service };
+
+      try {
+        const create = await httpReq({
+          method: 'POST',
+          url: `${baseUrl}/${visibility}/fdas`,
+          headers,
+          body: {
+            id: failingFdaId,
+            query: 'SELECT id, missing_column FROM public.users',
+            description: 'FDA whose fetch always fails',
+            validationMode: 'unchecked',
+          },
+        });
+        expect(create.status).toBe(202);
+
+        const firstFetch = await waitUntilFDACompleted({
+          baseUrl,
+          service,
+          fdaId: failingFdaId,
+        });
+        expect(firstFetch.status).toBe('failed');
+        expect(firstFetch.error).toContain('missing_column');
+        const afterFirstFetch = await collection.findOne(filter);
+        expect(afterFirstFetch.fetchLock).toBeUndefined();
+
+        const put = await httpReq({ method: 'PUT', url: fdaUrl, headers });
+        expect(put.status).toBe(202);
+
+        const refresh = await waitUntilFDACompleted({
+          baseUrl,
+          service,
+          fdaId: failingFdaId,
+        });
+        expect(refresh.status).toBe('failed');
+        const stored = await collection.findOne(filter);
+        expect(stored.fetchLock).toBeUndefined();
+        expect(stored.failedAt.getTime()).toBeGreaterThan(
+          afterFirstFetch.failedAt.getTime(),
+        );
+      } finally {
+        await httpReq({ method: 'DELETE', url: fdaUrl, headers });
+        await client.close();
+      }
+    });
+
     test('DELETE /fdas/:fdaId returns FDAProcessing while initial fetch is running', async () => {
       const baseUrl = getBaseUrl();
       const fdaIdDeleteWhileFetching = `${fdaIdSleep}_delete`;

@@ -56,12 +56,34 @@ export function getAgenda() {
   return agenda;
 }
 
+export async function keepAlive(renew, intervalMs, work) {
+  let renewal = Promise.resolve();
+  let renewing = false;
+
+  const timer = setInterval(() => {
+    if (!renewing) {
+      renewing = true;
+      renewal = renew()
+        .catch((err) => logger.warn({ err }, '[Jobs] Renewal failed'))
+        .finally(() => {
+          renewing = false;
+        });
+    }
+  }, intervalMs);
+  timer.unref();
+
+  try {
+    return await work();
+  } finally {
+    clearInterval(timer);
+    await renewal;
+  }
+}
+
 export async function keepJobLocked(job, work) {
   const { name, data } = job.attrs;
   const { lockLifetime } = getAgenda().definitions[name];
   const startedAt = Date.now();
-  let renewal = Promise.resolve();
-  let renewing = false;
 
   const getContext = () => ({
     job: name,
@@ -82,29 +104,15 @@ export async function keepJobLocked(job, work) {
   };
 
   const renewWhileRunning = async () => {
-    renewing = true;
     const context = getContext();
     if (await renew()) {
       logger.info(context, '[Jobs] Job still running, lock renewed');
     }
-    renewing = false;
   };
 
   await renew();
 
-  const timer = setInterval(() => {
-    if (!renewing) {
-      renewal = renewWhileRunning();
-    }
-  }, lockLifetime / 3);
-  timer.unref();
-
-  try {
-    return await work();
-  } finally {
-    clearInterval(timer);
-    await renewal;
-  }
+  return keepAlive(renewWhileRunning, lockLifetime / 3, work);
 }
 
 export async function shutdownAgenda() {
