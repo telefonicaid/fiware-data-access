@@ -236,6 +236,9 @@ Each document corresponds to one FDA:
 -   **lastRefresh**: metrics for the latest successful fetch or upload (`durationMs`, `bytesFetched`), when available
 -   **\_accessFlushes**: internal map from tracker UUID to the last applied flush sequence, used to prevent duplicate
     counting when a batch is retried
+-   **fetchLock**: internal lock held by the refresh in progress (`owner`, an id of that execution, and `expiresAt`), so
+    that only one refresh of the FDA runs at a time. It is not exposed by the API (see
+    [FDA lock](/doc/AdvancedTopics/async_processing_and_jobs.md#fda-lock))
 -   **datasourceId**: datasource identifier used to resolve source credentials (default `default` when omitted)
 -   **validationMode**: validation mode (`strict` or `unchecked`, default `strict`)
 -   **schema**: array of column definitions (`name` and `type`) for the materialized Parquet (`strict` mode, cached FDAs

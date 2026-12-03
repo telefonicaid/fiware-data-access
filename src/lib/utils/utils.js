@@ -807,6 +807,7 @@ export function toFDAApiResponse(fda, { includeId }) {
 
   delete response._id;
   delete response._accessFlushes;
+  delete response.fetchLock;
   delete response.fdaId;
   delete response.service;
   delete response.visibility;

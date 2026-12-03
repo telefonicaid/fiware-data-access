@@ -96,6 +96,8 @@ export const VALID_WINDOW_FETCH_SIZES = [
   'year',
 ];
 
+export const FETCH_LOCK_LEASE_MS = 10 * 60 * 1000;
+
 // Scheduled refresh job types
 export const SCHEDULED_REFRESHES = {
   'refresh-fda-recurring': 'recurring',

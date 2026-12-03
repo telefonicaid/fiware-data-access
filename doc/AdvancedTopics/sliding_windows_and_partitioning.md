@@ -50,18 +50,18 @@ fetches from `fetchSize` ago (from the start of that partition in partitioned FD
 ### Recurring refresh and consistency refresh overlap
 
 The recurring refresh and the consistency refresh are independent jobs, so their schedules can coincide (for example, an
-hourly refresh and a consistency refresh every 24 hours both fire at midnight). To avoid processing the same data twice:
+hourly refresh and a consistency refresh every 24 hours both fire at midnight). They never run at the same time: each
+refresh takes the lock of the FDA, and a refresh that finds it taken waits and runs after the one in progress (see
+[FDA lock](async_processing_and_jobs.md#fda-lock)).
 
--   If the consistency refresh of an FDA is running when its recurring refresh is due, the recurring refresh is
-    **skipped**: the consistency refresh already rebuilds everything the recurring one would fetch.
 -   The consistency refresh has a higher scheduling priority, so when both are due at the same instant (typical with
     cron expressions) it is the one that starts first.
+-   Neither of them is skipped. A recurring refresh that waits for a consistency refresh runs after it, and the other
+    way round. The recurring one repeats a small part of the work, but no rows are left out: a recurring refresh that
+    was skipped would leave a gap until the next consistency refresh when `fetchSize` covers only one `refreshInterval`.
 
 This matters most for long refreshes, and when `consistencyRefreshInterval` is a multiple of `refreshInterval` (e.g.
 every hour vs. every 24 hours), because then the schedules coincide regularly.
-
-The check is only made when the recurring refresh starts. A recurring refresh that is already running is not
-interrupted, and a recurring refresh that starts right after the consistency refresh has finished is not skipped.
 
 ### Bootstrap snapshot and object storage
 

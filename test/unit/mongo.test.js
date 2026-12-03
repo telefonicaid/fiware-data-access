@@ -45,7 +45,7 @@ async function loadMongoModule({ connectError } = {}) {
     createIndex: jest.fn(),
     countDocuments: jest.fn().mockResolvedValue(0),
     insertOne: jest.fn().mockResolvedValue(undefined),
-    updateOne: jest.fn().mockResolvedValue(undefined),
+    updateOne: jest.fn().mockResolvedValue({ matchedCount: 1 }),
     bulkWrite: jest.fn().mockResolvedValue(undefined),
     findOneAndUpdate: jest.fn().mockResolvedValue({ id: 'prev' }),
     findOne: jest.fn().mockResolvedValue({ status: 'completed' }),
@@ -221,7 +221,7 @@ describe('mongo utils', () => {
         -1,
       ),
     ).toEqual({ sinceLastFetch: 0 });
-    expect(pipeline[1]).toEqual({ $unset: 'error' });
+    expect(pipeline[1]).toEqual({ $unset: ['error'] });
   });
 
   test('aggregates every accounting figure within the requested service', async () => {
@@ -519,41 +519,144 @@ describe('mongo utils', () => {
     );
   });
 
-  test('claimFDAForFetch sets fetching status unless FDA is being deleted', async () => {
-    const { claimFDAForFetch, collectionMock } = await loadMongoModule();
-    collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 1 });
-
-    const claimed = await claimFDAForFetch({
+  describe('fetch lock', () => {
+    const lock = {
       service: 'svc',
       fdaId: 'fdaA',
       servicePath: '/sp',
+      owner: 'owner-1',
+    };
+    const scope = { service: 'svc', fdaId: 'fdaA', servicePath: '/sp' };
+
+    test('claimFDAForFetch takes a free or expired lock of an FDA that is not being deleted', async () => {
+      const { claimFDAForFetch, collectionMock } = await loadMongoModule();
+      const before = Date.now();
+
+      await expect(claimFDAForFetch(lock)).resolves.toBe(true);
+
+      const [filter, update] = collectionMock.updateOne.mock.calls[0];
+      expect(filter).toEqual({
+        ...scope,
+        status: { $ne: 'deleting' },
+        $or: [
+          { fetchLock: null },
+          { 'fetchLock.expiresAt': { $lte: expect.any(Date) } },
+        ],
+      });
+      expect(update.$set).toEqual({
+        status: 'fetching',
+        progress: 10,
+        initFetch: expect.any(Date),
+        fetchLock: { owner: 'owner-1', expiresAt: expect.any(Date) },
+      });
+      expect(update.$set.fetchLock.expiresAt.getTime()).toBeGreaterThanOrEqual(
+        before + 10 * 60 * 1000,
+      );
     });
 
-    expect(claimed).toBe(true);
-    expect(collectionMock.updateOne).toHaveBeenCalledWith(
-      {
-        service: 'svc',
-        fdaId: 'fdaA',
-        servicePath: '/sp',
-        status: { $ne: 'deleting' },
-      },
-      {
-        $set: {
-          status: 'fetching',
-          progress: 10,
-          initFetch: expect.any(Date),
-        },
+    test.each([
+      ['missing', null],
+      ['being deleted', { status: 'deleting' }],
+    ])(
+      'claimFDAForFetch returns false when the FDA is %s',
+      async (_case, fda) => {
+        const { claimFDAForFetch, collectionMock } = await loadMongoModule();
+        collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+        collectionMock.findOne.mockResolvedValueOnce(fda);
+
+        await expect(claimFDAForFetch(lock)).resolves.toBe(false);
+        expect(collectionMock.findOne).toHaveBeenCalledWith(scope, {
+          projection: { status: 1 },
+        });
       },
     );
-  });
 
-  test('claimFDAForFetch returns false when FDA is missing or being deleted', async () => {
-    const { claimFDAForFetch, collectionMock } = await loadMongoModule();
-    collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+    test('claimFDAForFetch throws FDABusy when another job holds the lock', async () => {
+      const { claimFDAForFetch, collectionMock } = await loadMongoModule();
+      collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+      collectionMock.findOne.mockResolvedValueOnce({ status: 'transforming' });
 
-    await expect(
-      claimFDAForFetch({ service: 'svc', fdaId: 'fdaA', servicePath: '/sp' }),
-    ).resolves.toBe(false);
+      await expect(claimFDAForFetch(lock)).rejects.toMatchObject({
+        status: 409,
+        type: 'FDABusy',
+      });
+    });
+
+    test('renewFetchLock extends the lease only for its owner', async () => {
+      const { renewFetchLock, collectionMock } = await loadMongoModule();
+
+      await expect(renewFetchLock(lock)).resolves.toBe(true);
+      expect(collectionMock.updateOne).toHaveBeenCalledWith(
+        { ...scope, 'fetchLock.owner': 'owner-1' },
+        { $set: { 'fetchLock.expiresAt': expect.any(Date) } },
+      );
+
+      collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+      await expect(renewFetchLock(lock)).resolves.toBe(false);
+    });
+
+    test('releaseFetchLock only removes the lock of its owner', async () => {
+      const { releaseFetchLock, collectionMock } = await loadMongoModule();
+
+      await releaseFetchLock(lock);
+
+      expect(collectionMock.updateOne).toHaveBeenCalledWith(
+        { ...scope, 'fetchLock.owner': 'owner-1' },
+        { $unset: { fetchLock: '' } },
+      );
+    });
+
+    test('updateFDAStatus with fetchLockOwner completes and releases the lock in the same write', async () => {
+      const { updateFDAStatus, collectionMock } = await loadMongoModule();
+
+      await expect(
+        updateFDAStatus({
+          ...scope,
+          status: 'completed',
+          progress: 100,
+          lastRefresh: { durationMs: 1, bytesFetched: 2 },
+          fetchLockOwner: 'owner-1',
+        }),
+      ).resolves.toBe(true);
+
+      const [filter, pipeline] = collectionMock.updateOne.mock.calls[0];
+      expect(filter).toEqual({ ...scope, 'fetchLock.owner': 'owner-1' });
+      expect(pipeline[1]).toEqual({ $unset: ['error', 'fetchLock'] });
+    });
+
+    test('updateFDAStatus with fetchLockOwner fails and releases the lock in the same write', async () => {
+      const { updateFDAStatus, collectionMock } = await loadMongoModule();
+
+      await updateFDAStatus({
+        ...scope,
+        status: 'failed',
+        progress: 0,
+        error: 'boom',
+        fetchLockOwner: 'owner-1',
+      });
+
+      expect(collectionMock.updateOne).toHaveBeenCalledWith(
+        { ...scope, 'fetchLock.owner': 'owner-1' },
+        {
+          $set: expect.objectContaining({ status: 'failed', error: 'boom' }),
+          $unset: { fetchLock: '' },
+        },
+      );
+    });
+
+    test('updateFDAStatus returns false when the lock belongs to another job', async () => {
+      const { updateFDAStatus, collectionMock } = await loadMongoModule();
+      collectionMock.updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+
+      await expect(
+        updateFDAStatus({
+          ...scope,
+          status: 'failed',
+          progress: 0,
+          fetchLockOwner: 'owner-1',
+        }),
+      ).resolves.toBe(false);
+    });
   });
 
   test('claimFDAForDeletion only claims FDAs that are not being fetched', async () => {

@@ -40,6 +40,8 @@ const logger = getBasicLogger();
 
 import { SCHEDULED_REFRESHES } from './lib/constants.js';
 
+const isFDABusy = (error) => error?.type === 'FDABusy';
+
 export async function startFetcher() {
   const agenda = getAgenda();
 
@@ -63,35 +65,6 @@ export async function startFetcher() {
     });
 
     await runWithLogger(jobLogger, async () => {
-      if (job.attrs.name === 'refresh-fda-recurring') {
-        let consistencyInProgress = false;
-        try {
-          const { total } = await agenda.queryJobs({
-            name: 'consistency-refresh-fda-recurring',
-            data: {
-              service,
-              fdaId,
-              servicePath,
-            },
-            state: 'running',
-            limit: 1,
-          });
-          consistencyInProgress = total > 0;
-        } catch (e) {
-          jobLogger.warn(
-            { err: e, fdaId },
-            'Could not check consistency refresh status, continuing with recurring refresh',
-          );
-        }
-        if (consistencyInProgress) {
-          jobLogger.info(
-            { fdaId },
-            'Skipping recurring refresh because consistency refresh is in progress',
-          );
-          return;
-        }
-      }
-
       const start = Date.now();
       jobLogger.info({ fdaId }, 'Job started: refresh-fda');
       try {
@@ -111,6 +84,13 @@ export async function startFetcher() {
           'Job completed successfully: refresh-fda',
         );
       } catch (e) {
+        if (isFDABusy(e)) {
+          jobLogger.info(
+            { fdaId, retryInMs: config.fetcher.busyRetryMs },
+            'FDA is being refreshed by another job, retrying later: refresh-fda',
+          );
+          throw e;
+        }
         jobLogger.error(
           { err: e, fdaId, durationMs: Date.now() - start },
           'Job failed: refresh-fda',
@@ -219,19 +199,16 @@ export async function startFetcher() {
 
   const refreshConcurrency =
     Number(config.fetcher?.maxConcurrentRefreshJobs) || 1;
+  const refreshJobOptions = {
+    concurrency: refreshConcurrency,
+    lockLimit: refreshConcurrency,
+    backoff: ({ error }) =>
+      isFDABusy(error) ? config.fetcher.busyRetryMs : null,
+  };
 
-  defineJob('refresh-fda', refreshFDA, {
-    concurrency: refreshConcurrency,
-    lockLimit: refreshConcurrency,
-  });
-  defineJob('refresh-fda-recurring', refreshFDA, {
-    concurrency: refreshConcurrency,
-    lockLimit: refreshConcurrency,
-  });
-  defineJob('consistency-refresh-fda-recurring', refreshFDA, {
-    concurrency: refreshConcurrency,
-    lockLimit: refreshConcurrency,
-  });
+  defineJob('refresh-fda', refreshFDA, refreshJobOptions);
+  defineJob('refresh-fda-recurring', refreshFDA, refreshJobOptions);
+  defineJob('consistency-refresh-fda-recurring', refreshFDA, refreshJobOptions);
   defineJob('clean-partition', cleanPartitionFDA);
   defineJob('clean-partition-recurring', cleanPartitionFDA);
   defineJob('upload-fda', uploadFDAJob);

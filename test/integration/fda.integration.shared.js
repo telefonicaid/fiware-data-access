@@ -306,6 +306,7 @@ export function runFDAIntegrationSuite({ mode, label }) {
         FDA_DUCKDB_DIR: duckdbDir,
         FDA_DUCKDB_TEMP_DIR: '${duckdbDir}/temp',
         FDA_MAX_CONCURRENT_REFRESH_JOBS: '1',
+        FDA_FETCHER_BUSY_RETRY_MS: '500',
         FDA_ON_DEMAND_WAIT_TIMEOUT_MS: String(ON_DEMAND_WAIT_TIMEOUT_MS),
         ...overrides,
       };
