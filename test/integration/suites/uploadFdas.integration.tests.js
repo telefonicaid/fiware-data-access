@@ -22,11 +22,15 @@
 // provided in both Spanish and international law. TSOL reserves any civil or
 // criminal actions it may exercise to protect its rights.
 
-import { describe, expect, test } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, test } from '@jest/globals';
+import { ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import fs from 'node:fs';
 import xlsx from 'xlsx';
 
 export function registerUploadFdasIntegrationTests({
   getBaseUrl,
+  getMinioUrl,
+  apiUploadTmpDir,
   service,
   servicePath,
   visibility,
@@ -35,6 +39,31 @@ export function registerUploadFdasIntegrationTests({
   waitUntilFDACompleted,
 }) {
   describe('Upload FDAs', () => {
+    let s3;
+
+    beforeAll(() => {
+      s3 = new S3Client({
+        endpoint: getMinioUrl(),
+        region: 'us-east-1',
+        credentials: { accessKeyId: 'admin', secretAccessKey: 'admin123' },
+        forcePathStyle: true,
+      });
+    });
+
+    afterAll(() => {
+      s3?.destroy();
+    });
+
+    async function listUploadObjects(fdaId) {
+      const page = await s3.send(
+        new ListObjectsV2Command({
+          Bucket: service,
+          Prefix: `tmp/${servicePath.replace(/^\//, '')}/${fdaId}.upload/`,
+        }),
+      );
+      return (page.Contents ?? []).map(({ Key }) => Key);
+    }
+
     async function deleteFdaIfPresent(baseUrl, fdaId) {
       const res = await httpReq({
         method: 'DELETE',
@@ -101,6 +130,59 @@ export function registerUploadFdasIntegrationTests({
 
         expect(dataRes.status).toBe(200);
         expect(Array.isArray(dataRes.json)).toBe(true);
+        expect(dataRes.json.length).toBe(2);
+      } finally {
+        await deleteFdaIfPresent(baseUrl, fdaId);
+      }
+    });
+
+    test('POST /{visibility}/fdas/upload does not need the API upload directory to be shared with the Fetcher', async () => {
+      const baseUrl = getBaseUrl();
+      const fdaId = `upload_not_shared_${Date.now()}`;
+      const csvBuffer = Buffer.from(
+        'device,status,reading\nsensor-a,ok,21.5\nsensor-b,warn,19.2\n',
+      );
+
+      try {
+        const uploadRes = await httpMultipartReq({
+          method: 'POST',
+          url: `${baseUrl}/${visibility}/fdas/upload`,
+          headers: {
+            'Fiware-Service': service,
+            'Fiware-ServicePath': servicePath,
+          },
+          fields: { id: fdaId },
+          file: {
+            fieldName: 'file',
+            filename: 'upload.csv',
+            contentType: 'text/csv',
+            content: csvBuffer,
+          },
+        });
+
+        expect(uploadRes.status).toBe(202);
+        expect(fs.readdirSync(apiUploadTmpDir)).toEqual([]);
+
+        const completed = await waitUntilFDACompleted({
+          baseUrl,
+          service,
+          fdaId,
+          visibility,
+        });
+
+        expect(completed.status).toBe('completed');
+        expect(await listUploadObjects(fdaId)).toEqual([]);
+
+        const dataRes = await httpReq({
+          method: 'GET',
+          url: `${baseUrl}/${visibility}/fdas/${fdaId}/das/defaultDataAccess/data`,
+          headers: {
+            'Fiware-Service': service,
+            'Fiware-ServicePath': servicePath,
+          },
+        });
+
+        expect(dataRes.status).toBe(200);
         expect(dataRes.json.length).toBe(2);
       } finally {
         await deleteFdaIfPresent(baseUrl, fdaId);
@@ -357,6 +439,7 @@ export function registerUploadFdasIntegrationTests({
         expect(finalState.error).toContain(
           'Column "event_date" not found in the uploaded file',
         );
+        expect(await listUploadObjects(fdaId)).toEqual([]);
       } finally {
         await deleteFdaIfPresent(baseUrl, fdaId);
       }
