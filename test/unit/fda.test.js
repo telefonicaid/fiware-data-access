@@ -23,7 +23,9 @@
 // criminal actions it may exercise to protect its rights.
 
 import {
+  afterAll,
   afterEach,
+  beforeAll,
   beforeEach,
   describe,
   expect,
@@ -64,6 +66,7 @@ const pgMocks = {
 const awsMocks = {
   getS3Client: jest.fn(),
   newUpload: jest.fn(),
+  getObjectBuffer: jest.fn(),
   dropFile: jest.fn(),
   dropFiles: jest.fn(),
   moveObject: jest.fn(),
@@ -144,6 +147,7 @@ await jest.unstable_mockModule('../../src/lib/utils/pg.js', () => ({
 await jest.unstable_mockModule('../../src/lib/utils/aws.js', () => ({
   getS3Client: awsMocks.getS3Client,
   newUpload: awsMocks.newUpload,
+  getObjectBuffer: awsMocks.getObjectBuffer,
   dropFile: awsMocks.dropFile,
   dropFiles: awsMocks.dropFiles,
   moveObject: awsMocks.moveObject,
@@ -3294,19 +3298,50 @@ describe('uploadFDA', () => {
   const agenda = {
     now: jest.fn(),
   };
+  const uploadDone = jest.fn();
+  let uploadDir;
+  let uploadFile;
+
+  beforeAll(() => {
+    uploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'fda-upload-api-'));
+    uploadFile = path.join(uploadDir, 'upload.csv');
+    fs.writeFileSync(uploadFile, 'id,value\n1,10\n');
+  });
+
+  afterAll(() => {
+    fs.rmSync(uploadDir, { recursive: true, force: true });
+  });
 
   beforeEach(() => {
     jest.clearAllMocks();
     mongoMocks.createFDAMongo.mockResolvedValue(undefined);
+    mongoMocks.removeFDA.mockResolvedValue(undefined);
     jobsMocks.getAgenda.mockReturnValue(agenda);
     agenda.now.mockResolvedValue(undefined);
+    awsMocks.getS3Client.mockReturnValue({});
+    awsMocks.dropFile.mockResolvedValue(undefined);
+    uploadDone.mockReset().mockResolvedValue(undefined);
+    awsMocks.newUpload.mockReset().mockReturnValue({ done: uploadDone });
   });
+
+  function uploadRequest(overrides = {}) {
+    return {
+      fdaId: 'fda-upload',
+      tempFilePath: uploadFile,
+      originalname: 'upload.csv',
+      mimetype: 'text/csv',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      ...overrides,
+    };
+  }
 
   test('normalizes upload validity before persisting and scheduling', async () => {
     const before = Date.now();
     await uploadFDA({
       fdaId: 'limited-upload',
-      tempFilePath: '/tmp/upload.csv',
+      tempFilePath: uploadFile,
       service: 'svc',
       visibility: 'public',
       servicePath: '/public',
@@ -3336,7 +3371,7 @@ describe('uploadFDA', () => {
   test('creates upload FDA in mongo and enqueues upload-fda agenda job', async () => {
     const response = await uploadFDA({
       fdaId: 'fda-upload',
-      tempFilePath: '/tmp/upload.csv',
+      tempFilePath: uploadFile,
       originalname: 'upload.csv',
       mimetype: 'text/csv',
       service: 'svc',
@@ -3380,6 +3415,107 @@ describe('uploadFDA', () => {
 
     const [, jobData] = agenda.now.mock.calls[0];
     expect(jobData).not.toHaveProperty('datasourceId');
+  });
+
+  test('stores the uploaded file in object storage and enqueues its key instead of the local path', async () => {
+    await uploadFDA(uploadRequest());
+
+    const [client, bucket, uploadKey, body, partSize, queueSize] =
+      awsMocks.newUpload.mock.calls[0];
+    expect(client).toEqual({});
+    expect(bucket).toBe('svc');
+    expect(uploadKey).toMatch(
+      /^tmp\/servicepath\/fda-upload\.upload\/[0-9a-f-]{36}\.csv$/,
+    );
+    expect(body).toBeInstanceOf(fs.ReadStream);
+    expect(body.destroyed).toBe(true);
+    expect(partSize).toBe(10);
+    expect(queueSize).toBe(1);
+    expect(uploadDone).toHaveBeenCalledTimes(1);
+
+    const [, jobData] = agenda.now.mock.calls[0];
+    expect(jobData.uploadKey).toBe(uploadKey);
+    expect(jobData).not.toHaveProperty('tempFilePath');
+    expect(mongoMocks.createFDAMongo.mock.invocationCallOrder[0]).toBeLessThan(
+      awsMocks.newUpload.mock.invocationCallOrder[0],
+    );
+  });
+
+  test('reports a bucket quota failure while storing the file as StorageQuotaExceeded and removes the FDA', async () => {
+    uploadDone.mockRejectedValueOnce(
+      Object.assign(new Error('Bucket quota exceeded'), {
+        Code: 'XMinioAdminBucketQuotaExceeded',
+      }),
+    );
+
+    await expect(uploadFDA(uploadRequest())).rejects.toMatchObject({
+      status: 507,
+      type: 'StorageQuotaExceeded',
+    });
+
+    const [, , uploadKey] = awsMocks.newUpload.mock.calls[0];
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
+    expect(mongoMocks.removeFDA).toHaveBeenCalledWith(
+      'svc',
+      'fda-upload',
+      '/servicepath',
+    );
+    expect(agenda.now).not.toHaveBeenCalled();
+  });
+
+  test('reports any other failure while storing the file as UploadError and removes the FDA', async () => {
+    uploadDone.mockRejectedValueOnce(new Error('connection reset'));
+
+    await expect(uploadFDA(uploadRequest())).rejects.toMatchObject({
+      status: 503,
+      type: 'UploadError',
+      message: 'Error uploading file to object storage: connection reset',
+    });
+
+    expect(mongoMocks.removeFDA).toHaveBeenCalledWith(
+      'svc',
+      'fda-upload',
+      '/servicepath',
+    );
+    expect(agenda.now).not.toHaveBeenCalled();
+  });
+
+  test('removes the stored file and the FDA when the upload job cannot be enqueued', async () => {
+    agenda.now.mockRejectedValueOnce(new Error('agenda down'));
+
+    await expect(uploadFDA(uploadRequest())).rejects.toThrow('agenda down');
+
+    const [, , uploadKey] = awsMocks.newUpload.mock.calls[0];
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
+    expect(mongoMocks.removeFDA).toHaveBeenCalledWith(
+      'svc',
+      'fda-upload',
+      '/servicepath',
+    );
+  });
+
+  test('reports a local file that cannot be read as UploadError and removes the FDA', async () => {
+    await expect(
+      uploadFDA(
+        uploadRequest({ tempFilePath: path.join(uploadDir, 'missing.csv') }),
+      ),
+    ).rejects.toMatchObject({ status: 503, type: 'UploadError' });
+
+    expect(awsMocks.newUpload).not.toHaveBeenCalled();
+    expect(mongoMocks.removeFDA).toHaveBeenCalledWith(
+      'svc',
+      'fda-upload',
+      '/servicepath',
+    );
+  });
+
+  test('keeps the original error when the rollback of a failed upload fails', async () => {
+    uploadDone.mockRejectedValueOnce(new Error('connection reset'));
+    mongoMocks.removeFDA.mockRejectedValueOnce(new Error('mongo down'));
+
+    await expect(uploadFDA(uploadRequest())).rejects.toMatchObject({
+      type: 'UploadError',
+    });
   });
 
   test('rejects invalid objStgConf.partition before enqueueing the upload job', async () => {
@@ -3495,6 +3631,8 @@ describe('uploadFDA', () => {
 });
 
 describe('processUploadFDAJob', () => {
+  const uploadKey = 'tmp/servicepath/upload_csv_ok.upload/file-id.csv';
+
   function writeTempUploadFile(content, ext = '.csv') {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fda-upload-test-'));
     const filePath = path.join(dir, `upload${ext}`);
@@ -3513,15 +3651,104 @@ describe('processUploadFDAJob', () => {
     awsMocks.newUpload.mockReturnValue({
       done: jest.fn().mockResolvedValue(undefined),
     });
-    awsMocks.dropFile.mockResolvedValue(undefined);
+    awsMocks.dropFile.mockReset().mockResolvedValue(undefined);
+    awsMocks.getObjectBuffer
+      .mockReset()
+      .mockResolvedValue(Buffer.from('id,value\n1,10\n2,20\n'));
     dbMocks.getDBConnection.mockResolvedValue({});
     dbMocks.releaseDBConnection.mockResolvedValue(undefined);
-    dbMocks.toParquet.mockResolvedValue(undefined);
+    dbMocks.toParquet.mockReset().mockResolvedValue(undefined);
     mongoMocks.updateFDAStatus.mockResolvedValue(undefined);
     mongoMocks.updateFDALastFetch.mockResolvedValue(undefined);
   });
 
-  test('processes a CSV upload and marks FDA as completed', async () => {
+  function uploadJob(overrides = {}) {
+    return {
+      fdaId: 'upload_csv_ok',
+      service: 'svc',
+      servicePath: '/servicepath',
+      visibility: 'public',
+      uploadKey,
+      originalname: 'upload.csv',
+      mimetype: 'text/csv',
+      objStgConf: {},
+      cached: true,
+      defaultDataAccessEnabled: false,
+      ...overrides,
+    };
+  }
+
+  test('reads the uploaded file from object storage, marks the FDA completed and removes the file', async () => {
+    await processUploadFDAJob(uploadJob());
+
+    expect(awsMocks.getObjectBuffer).toHaveBeenCalledWith({}, 'svc', uploadKey);
+    expect(dbMocks.toParquet).toHaveBeenCalledWith(
+      {},
+      expect.stringContaining('svc/tmp/upload_csv_ok_'),
+      'svc/servicepath/upload_csv_ok.parquet',
+      undefined,
+      undefined,
+      undefined,
+    );
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        status: 'completed',
+        lastRefresh: {
+          durationMs: expect.any(Number),
+          bytesFetched: Buffer.byteLength('id,value\n1,10\n2,20\n'),
+        },
+      }),
+    );
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
+  });
+
+  test('removes the uploaded file from object storage when processing fails', async () => {
+    dbMocks.toParquet.mockRejectedValueOnce(new Error('duckdb explode'));
+
+    await expect(processUploadFDAJob(uploadJob())).rejects.toMatchObject({
+      type: 'UploadError',
+    });
+
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
+  });
+
+  test('marks the FDA failed when the uploaded file is not in object storage', async () => {
+    awsMocks.getObjectBuffer.mockRejectedValueOnce(
+      Object.assign(new Error(`File ${uploadKey} not found in bucket svc`), {
+        status: 500,
+        type: 'S3ObjectNotFound',
+      }),
+    );
+
+    await expect(processUploadFDAJob(uploadJob())).rejects.toMatchObject({
+      type: 'S3ObjectNotFound',
+    });
+
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fdaId: 'upload_csv_ok',
+        status: 'failed',
+        error: `File ${uploadKey} not found in bucket svc`,
+      }),
+    );
+    expect(dbMocks.toParquet).not.toHaveBeenCalled();
+  });
+
+  test('still completes when the uploaded file cannot be removed afterwards', async () => {
+    awsMocks.dropFile.mockImplementation(async (_client, _bucket, key) => {
+      if (key === uploadKey) {
+        throw new Error('minio down');
+      }
+    });
+
+    await expect(processUploadFDAJob(uploadJob())).resolves.toBeUndefined();
+
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({ status: 'completed' }),
+    );
+  });
+
+  test('processes a local file from upload jobs enqueued before files were stored in object storage', async () => {
     const { dir, filePath } = writeTempUploadFile('id,value\n1,10\n2,20\n');
 
     try {
@@ -3561,6 +3788,7 @@ describe('processUploadFDAJob', () => {
         }),
       );
       expect(fs.existsSync(filePath)).toBe(false);
+      expect(awsMocks.getObjectBuffer).not.toHaveBeenCalled();
       expect(mongoMocks.updateFDAStorage).toHaveBeenCalledWith(
         'svc',
         'upload_csv_ok',
@@ -3578,81 +3806,49 @@ describe('processUploadFDAJob', () => {
   });
 
   test('fails with InvalidTimeColumn when declared timeColumn is not in uploaded file', async () => {
-    const { dir, filePath } = writeTempUploadFile('id,value\n1,10\n');
+    await expect(
+      processUploadFDAJob(
+        uploadJob({ fdaId: 'upload_bad_timecol', timeColumn: 'event_date' }),
+      ),
+    ).rejects.toMatchObject({
+      status: 400,
+      type: 'InvalidTimeColumn',
+    });
 
-    try {
-      await expect(
-        processUploadFDAJob({
-          fdaId: 'upload_bad_timecol',
-          service: 'svc',
-          servicePath: '/servicepath',
-          visibility: 'public',
-          tempFilePath: filePath,
-          originalname: 'upload.csv',
-          mimetype: 'text/csv',
-          timeColumn: 'event_date',
-          objStgConf: {},
-          cached: true,
-          defaultDataAccessEnabled: false,
-        }),
-      ).rejects.toMatchObject({
-        status: 400,
-        type: 'InvalidTimeColumn',
-      });
-
-      expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'svc',
-          fdaId: 'upload_bad_timecol',
-          servicePath: '/servicepath',
-          status: 'failed',
-          progress: 0,
-          error: 'Column "event_date" not found in the uploaded file',
-        }),
-      );
-      expect(fs.existsSync(filePath)).toBe(false);
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service: 'svc',
+        fdaId: 'upload_bad_timecol',
+        servicePath: '/servicepath',
+        status: 'failed',
+        progress: 0,
+        error: 'Column "event_date" not found in the uploaded file',
+      }),
+    );
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
   });
 
   test('wraps non-FDAError parquet failures as UploadError and marks FDA failed', async () => {
     dbMocks.toParquet.mockRejectedValueOnce(new Error('duckdb explode'));
-    const { dir, filePath } = writeTempUploadFile('id,value\n1,10\n');
 
-    try {
-      await expect(
-        processUploadFDAJob({
-          fdaId: 'upload_parquet_fail',
-          service: 'svc',
-          servicePath: '/servicepath',
-          visibility: 'public',
-          tempFilePath: filePath,
-          originalname: 'upload.csv',
-          mimetype: 'text/csv',
-          objStgConf: {},
-          cached: true,
-          defaultDataAccessEnabled: false,
-        }),
-      ).rejects.toMatchObject({
-        status: 500,
-        type: 'UploadError',
-        message: 'duckdb explode',
-      });
+    await expect(
+      processUploadFDAJob(uploadJob({ fdaId: 'upload_parquet_fail' })),
+    ).rejects.toMatchObject({
+      status: 500,
+      type: 'UploadError',
+      message: 'duckdb explode',
+    });
 
-      expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
-        expect.objectContaining({
-          service: 'svc',
-          fdaId: 'upload_parquet_fail',
-          servicePath: '/servicepath',
-          status: 'failed',
-          progress: 0,
-          error: 'duckdb explode',
-        }),
-      );
-    } finally {
-      fs.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(mongoMocks.updateFDAStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        service: 'svc',
+        fdaId: 'upload_parquet_fail',
+        servicePath: '/servicepath',
+        status: 'failed',
+        progress: 0,
+        error: 'duckdb explode',
+      }),
+    );
   });
 });
 
@@ -5843,6 +6039,28 @@ describe('deleteFDA', () => {
       {},
       'svc',
       'tmp/servicepath/fdaA.parquet/year=2024/data_0.parquet',
+    );
+  });
+
+  test('deleteFDA removes an uploaded file left under tmp/ by an upload job that never ran', async () => {
+    mongoMocks.retrieveFDA.mockResolvedValue({
+      _id: 'mongo-id',
+      status: 'failed',
+      visibility: 'private',
+      servicePath: '/servicepath',
+    });
+    awsMocks.listObjects.mockImplementation(async (_client, _bucket, prefix) =>
+      prefix === 'tmp/servicepath/fdaA.upload/'
+        ? ['tmp/servicepath/fdaA.upload/file-id.csv']
+        : [],
+    );
+
+    await deleteFDA('svc', 'fdaA', 'private', '/servicepath');
+
+    expect(awsMocks.dropFile).toHaveBeenCalledWith(
+      {},
+      'svc',
+      'tmp/servicepath/fdaA.upload/file-id.csv',
     );
   });
 

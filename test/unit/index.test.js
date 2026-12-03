@@ -1950,9 +1950,10 @@ describe('index upload route', () => {
     expect(uploadFDAArgs).not.toHaveProperty('datasourceId');
 
     const [{ tempFilePath }] = fdaMocks.uploadFDA.mock.calls[0];
-    if (tempFilePath && fs.existsSync(tempFilePath)) {
-      fs.unlinkSync(tempFilePath);
-    }
+    expect(utilsMocks.deleteTempFile).toHaveBeenCalledWith(
+      expect.objectContaining({ path: tempFilePath }),
+    );
+    fs.rmSync(tempFilePath, { force: true });
   });
 
   test.each([
@@ -2079,6 +2080,57 @@ describe('index upload route', () => {
       });
 
     expect(fdaMocks.uploadFDA).not.toHaveBeenCalled();
+  });
+
+  test('POST /:visibility/fdas/upload removes the local file after uploadFDA has stored it', async () => {
+    const deleteCallsBefore = utilsMocks.deleteTempFile.mock.calls.length;
+    let deleteCallsDuringUpload;
+    fdaMocks.uploadFDA.mockImplementationOnce(async () => {
+      deleteCallsDuringUpload = utilsMocks.deleteTempFile.mock.calls.length;
+      return { id: 'csv_upload_demo', status: 'pending' };
+    });
+
+    await request(app)
+      .post('/public/fdas/upload')
+      .set('Fiware-Service', 'svc')
+      .set('Fiware-ServicePath', '/servicepath')
+      .field('id', 'csv_upload_demo')
+      .attach('file', Buffer.from('id,value\n1,10\n'), 'data.csv')
+      .expect(202);
+
+    const [{ tempFilePath }] = fdaMocks.uploadFDA.mock.calls[0];
+    expect(deleteCallsDuringUpload).toBe(deleteCallsBefore);
+    expect(utilsMocks.deleteTempFile.mock.calls.length).toBe(
+      deleteCallsBefore + 1,
+    );
+    expect(utilsMocks.deleteTempFile).toHaveBeenLastCalledWith(
+      expect.objectContaining({ path: tempFilePath }),
+    );
+    fs.rmSync(tempFilePath, { force: true });
+  });
+
+  test('POST /:visibility/fdas/upload returns 507 and removes the local file when the bucket quota is exceeded', async () => {
+    fdaMocks.uploadFDA.mockRejectedValueOnce(
+      new FDAError(507, 'StorageQuotaExceeded', 'Storage quota exceeded'),
+    );
+
+    await request(app)
+      .post('/public/fdas/upload')
+      .set('Fiware-Service', 'svc')
+      .set('Fiware-ServicePath', '/servicepath')
+      .field('id', 'csv_upload_demo')
+      .attach('file', Buffer.from('id,value\n1,10\n'), 'data.csv')
+      .expect(507)
+      .expect({
+        error: 'StorageQuotaExceeded',
+        description: 'Storage quota exceeded',
+      });
+
+    const [{ tempFilePath }] = fdaMocks.uploadFDA.mock.calls[0];
+    expect(utilsMocks.deleteTempFile).toHaveBeenCalledWith(
+      expect.objectContaining({ path: tempFilePath }),
+    );
+    fs.rmSync(tempFilePath, { force: true });
   });
 
   test('POST /:visibility/fdas/upload returns propagated FDAError from uploadFDA', async () => {
