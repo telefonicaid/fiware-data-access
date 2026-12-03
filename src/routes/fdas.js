@@ -513,12 +513,12 @@ router.post('/:visibility/fdas/upload', (req, res) => {
         status: result.status,
       });
     } catch (error) {
-      deleteTempFile(req.file);
-
       return res.status(error.status || 500).json({
         error: error.type || 'InternalServerError',
         description: error.message,
       });
+    } finally {
+      deleteTempFile(req.file);
     }
   });
 });
