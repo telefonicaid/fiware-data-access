@@ -5,3 +5,4 @@
 - Add: relative bounds (`now`, `<amount> <unit> ago`) in DateTime param range and `timeRange.maxSpan` to limit the requested window (#393)
 - Fix: the lock of a background job (refresh, upload, clean-partition) is renewed while it runs, so a job longer than 10 minutes is no longer started again while still running (#395)
 - Fix: PostgreSQL connections use TCP keepalive, so a fetch fails instead of hanging when the database host or the network goes down, and a connection lost during a fetch no longer crashes the process (#395)
+- Fix: uploads work when API and Fetcher run on different hosts: the API copies the uploaded file to the bucket of the service before answering and the Fetcher reads it from there, so `FDA_UPLOAD_TMP_DIR` no longer needs to be a shared volume. A file that does not fit in the bucket quota is now rejected at once with 507 `StorageQuotaExceeded`, and the file is kept until the upload job ends so the job can run again if the Fetcher stops (#374)
