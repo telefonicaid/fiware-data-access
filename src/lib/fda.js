@@ -122,7 +122,6 @@ import {
 import { config } from './fdaConfig.js';
 import { FDAError, storageQuotaErrorFor } from './fdaError.js';
 import { normalizeDownloadPolicy } from './utils/downloadPolicy.js';
-import { randomUUID } from 'node:crypto';
 import { extname } from 'node:path';
 
 import { getBasicLogger } from './utils/logger.js';
