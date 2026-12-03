@@ -420,8 +420,10 @@ function validateUploadRequest(req, res) {
  *
  *
  *       Synchronous prevalidation returns `400` for invalid `objStgConf`/`refreshPolicy`, `415` for unsupported
- *       file types, and `413` for files above the configured size limit. If prevalidation passes, processing
- *       (parsing, Parquet conversion, optional default DA creation) continues asynchronously; semantic issues
+ *       file types, and `413` for files above the configured size limit. If prevalidation passes, the file is
+ *       stored in the bucket of the service before answering; if that fails the FDA is not created and the
+ *       response is `503`, or `507` when the bucket quota is exceeded. Processing (parsing, Parquet conversion,
+ *       optional default DA creation) then continues asynchronously in the Fetcher; semantic issues
  *       found while processing (e.g. a missing `timeColumn` in the uploaded headers) leave the FDA in
  *       `status: failed`.
  *     parameters:
@@ -454,6 +456,18 @@ function validateUploadRequest(req, res) {
  *               $ref: '#/components/schemas/Error'
  *       '415':
  *         description: '`UnsupportedMediaType`: the file is not CSV/XLS/XLSX.'
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       '503':
+ *         description: '`UploadError`: the file could not be stored in object storage.'
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/Error'
+ *       '507':
+ *         description: '`StorageQuotaExceeded`: the bucket quota of the service does not leave room for the file.'
  *         content:
  *           application/json:
  *             schema:
