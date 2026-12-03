@@ -28,6 +28,7 @@ import {
   DeleteObjectCommand,
   HeadBucketCommand,
   CopyObjectCommand,
+  GetObjectCommand,
   ListObjectsV2Command,
   DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
@@ -78,6 +79,43 @@ export function newUpload(client, bucket, path, body, partSize, queueSize) {
   });
 }
 
+function isNotFoundError(e) {
+  return (
+    e?.$metadata?.httpStatusCode === 404 ||
+    e?.name === 'NotFound' ||
+    e?.name === 'NoSuchKey' ||
+    e?.Code === 'NoSuchKey' ||
+    e?.code === 'NoSuchKey'
+  );
+}
+
+export async function getObjectBuffer(s3Client, bucket, path) {
+  logger.debug({ bucket, path }, '[DEBUG]: getObjectBuffer');
+  try {
+    const response = await s3Client.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: path,
+      }),
+    );
+    return Buffer.from(await response.Body.transformToByteArray());
+  } catch (e) {
+    if (isNotFoundError(e)) {
+      throw new FDAError(
+        500,
+        'S3ObjectNotFound',
+        `File ${path} not found in bucket ${bucket}`,
+      );
+    }
+
+    throw new FDAError(
+      500,
+      'S3ServerError',
+      `Error reading file ${path} in bucket ${bucket}: ${e}`,
+    );
+  }
+}
+
 export async function dropFile(s3Client, bucket, path) {
   logger.debug({ bucket, path }, '[DEBUG]: dropFile');
   try {
@@ -88,13 +126,7 @@ export async function dropFile(s3Client, bucket, path) {
       }),
     );
   } catch (e) {
-    if (
-      e?.$metadata?.httpStatusCode === 404 ||
-      e?.name === 'NotFound' ||
-      e?.name === 'NoSuchKey' ||
-      e?.Code === 'NoSuchKey' ||
-      e?.code === 'NoSuchKey'
-    ) {
+    if (isNotFoundError(e)) {
       return;
     }
 
