@@ -2751,6 +2751,11 @@ async function dropFDAStorage(service, fdaId, servicePath) {
     'FDA storage objects deleted',
   );
   await cleanTmpFolder(s3Client, bucketName, `tmp/${storagePath}.parquet`);
+  await cleanTmpFolder(
+    s3Client,
+    bucketName,
+    getUploadTmpPath(fdaId, servicePath),
+  );
 }
 
 async function cancelFDARecurringJobs(service, fdaId, servicePath) {
