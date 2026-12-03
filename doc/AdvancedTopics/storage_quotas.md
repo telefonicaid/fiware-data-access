@@ -50,6 +50,8 @@ During a fetch of an FDA, FDA needs room in the bucket for objects that live onl
 3.  The publication: one `copy` per file (the new Parquet, or each rewritten partition) over its final key, followed by
     the delete of the `tmp/` object. The CSV has already been deleted at that point.
 
+An upload FDA needs room for the uploaded file too, which stays in the bucket until its upload job ends.
+
 Leave room in the quota for the CSV plus the new Parquet of the largest FDA of the service, and for the new Parquet once
 more at the publish step, because MinIO does not count deletions until it scans the bucket. With several refresh jobs
 running at once (`FDA_MAX_CONCURRENT_REFRESH_JOBS`) the needs add up.
@@ -75,6 +77,13 @@ Parquet is published. In all of them:
     multipart upload is aborted by the S3 client and leaves no object.
 
 Once there is room again, the next scheduled or manual refresh (`PUT /{visibility}/fdas/{fdaId}`) completes normally.
+
+### Uploads
+
+`POST /{visibility}/fdas/upload` copies the uploaded file to the bucket (`tmp/<servicePath>/<fdaId>.upload/`) before
+answering. If the quota rejects that copy, the request returns `507 StorageQuotaExceeded` and the FDA is not created. If
+the quota is reached later, while the upload job converts the file, the FDA ends `failed` as described above. In both
+cases the uploaded file is removed.
 
 ### Limitation: partitioned FDAs and the publish step
 

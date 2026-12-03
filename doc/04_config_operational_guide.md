@@ -174,10 +174,10 @@ Variables related to MongoDB:
 
 Environment variables related to file uploads:
 
-| Variable              | Optional | Type   | Description                                                                                               |
-| --------------------- | -------- | ------ | --------------------------------------------------------------------------------------------------------- |
-| `FDA_MAX_UPLOAD_SIZE` | ✓        | number | Maximum allowed upload size in bytes. Default `52428800` (50 MB).                                         |
-| `FDA_UPLOAD_TMP_DIR`  | ✓        | string | Directory used to temporarily store uploaded files before they are processed. Default `/tmp/fda_uploads`. |
+| Variable              | Optional | Type   | Description                                                                                                                                                                                                                         |
+| --------------------- | -------- | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `FDA_MAX_UPLOAD_SIZE` | ✓        | number | Maximum allowed upload size in bytes. Default `52428800` (50 MB).                                                                                                                                                                   |
+| `FDA_UPLOAD_TMP_DIR`  | ✓        | string | Local directory where the API instance receives an uploaded file before copying it to object storage. The file is removed once the request is answered. It does not need to be shared with the Fetcher. Default `/tmp/fda_uploads`. |
 
 Additional upload tuning variables:
 
