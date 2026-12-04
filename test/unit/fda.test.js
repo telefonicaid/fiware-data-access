@@ -3515,14 +3515,88 @@ describe('uploadFDA', () => {
     );
   });
 
-  test('keeps the original error when the rollback of a failed upload fails', async () => {
+  function spyLogger() {
+    return {
+      info: jest.fn(),
+      warn: jest.fn(),
+      error: jest.fn(),
+      debug: jest.fn(),
+    };
+  }
+
+  test('removes the FDA even when the stored file of a failed upload cannot be removed', async () => {
+    const requestLogger = spyLogger();
+    uploadDone.mockRejectedValueOnce(new Error('connection reset'));
+    awsMocks.dropFile.mockImplementation(async (_client, _bucket, key) => {
+      if (key.includes('.upload/')) {
+        throw new Error('minio down');
+      }
+    });
+
+    await expect(
+      runWithLogger(requestLogger, () => uploadFDA(uploadRequest())),
+    ).rejects.toMatchObject({ type: 'UploadError' });
+
+    expect(mongoMocks.removeFDA).toHaveBeenCalledWith(
+      'svc',
+      'fda-upload',
+      '/servicepath',
+    );
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({ message: 'minio down' }),
+        fdaId: 'fda-upload',
+      }),
+      'Could not remove the uploaded file of a failed upload',
+    );
+  });
+
+  test('removes the stored file and keeps the original error when the FDA of a failed upload cannot be removed', async () => {
+    const requestLogger = spyLogger();
     uploadDone.mockRejectedValueOnce(new Error('connection reset'));
     mongoMocks.removeFDA.mockRejectedValueOnce(new Error('mongo down'));
 
-    await expect(uploadFDA(uploadRequest())).rejects.toMatchObject({
-      type: 'UploadError',
-    });
+    await expect(
+      runWithLogger(requestLogger, () => uploadFDA(uploadRequest())),
+    ).rejects.toMatchObject({ type: 'UploadError' });
+
+    const [, , uploadKey] = awsMocks.newUpload.mock.calls[0];
+    expect(awsMocks.dropFile).toHaveBeenCalledWith({}, 'svc', uploadKey);
+    expect(requestLogger.warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        err: expect.objectContaining({ message: 'mongo down' }),
+        fdaId: 'fda-upload',
+      }),
+      'Could not remove the FDA of a failed upload',
+    );
   });
+
+  test.each([
+    ['succeeds', () => uploadDone.mockResolvedValueOnce(undefined)],
+    [
+      'fails before reading the file',
+      () => uploadDone.mockRejectedValueOnce(new Error('connection reset')),
+    ],
+  ])(
+    'closes the descriptor of the local file when the copy %s',
+    async (_case, arrange) => {
+      arrange();
+      const openSpy = jest.spyOn(fs.promises, 'open');
+
+      try {
+        await uploadFDA(uploadRequest()).catch(() => {});
+
+        const file = await openSpy.mock.results[0].value;
+        const [, , , body] = awsMocks.newUpload.mock.calls[0];
+        if (!body.closed) {
+          await new Promise((resolve) => body.once('close', resolve));
+        }
+        expect(file.fd).toBe(-1);
+      } finally {
+        openSpy.mockRestore();
+      }
+    },
+  );
 
   test('rejects invalid objStgConf.partition before enqueueing the upload job', async () => {
     await expect(

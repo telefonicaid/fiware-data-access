@@ -2722,7 +2722,7 @@ async function uploadFileToObjectStorage(s3Client, bucket, key, filePath) {
   let body;
   try {
     const file = await fs.promises.open(filePath);
-    body = file.createReadStream();
+    body = file.createReadStream({ autoClose: true });
     await newUpload(
       s3Client,
       bucket,
@@ -4315,13 +4315,21 @@ async function rollbackUploadFDA(
   fdaId,
   servicePath,
 ) {
-  try {
-    await dropFile(s3Client, bucketName, uploadKey);
-    await rollbackFDAProvisioning(service, fdaId, servicePath);
-  } catch (rollbackError) {
+  const [fileCleanup, fdaCleanup] = await Promise.allSettled([
+    dropFile(s3Client, bucketName, uploadKey),
+    rollbackFDAProvisioning(service, fdaId, servicePath),
+  ]);
+
+  if (fileCleanup.status === 'rejected') {
     logger.warn(
-      { err: rollbackError, fdaId, uploadKey },
-      'Could not roll back a failed upload',
+      { err: fileCleanup.reason, fdaId, uploadKey },
+      'Could not remove the uploaded file of a failed upload',
+    );
+  }
+  if (fdaCleanup.status === 'rejected') {
+    logger.warn(
+      { err: fdaCleanup.reason, fdaId },
+      'Could not remove the FDA of a failed upload',
     );
   }
 }
