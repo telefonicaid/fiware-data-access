@@ -127,6 +127,71 @@ describe('Accounting persistence', () => {
     expect(fda.das.deleted).toBeUndefined();
   });
 
+  test('keeps recent tracker entries and prunes stale and legacy ones on flush', async () => {
+    const collection = client.db().collection('fdas');
+    const flushScope = {
+      service: 'accounting-flushes',
+      servicePath: '/a',
+      fdaId: 'fda1',
+    };
+    const hour = 60 * 60 * 1000;
+    const recentAt = new Date(Date.now() - hour);
+    await collection.insertOne({
+      ...flushScope,
+      _accessFlushes: {
+        recent: { sequence: 4, at: recentAt },
+        stale: { sequence: 9, at: new Date(Date.now() - 8 * 24 * hour) },
+        legacy: 7,
+      },
+    });
+    const before = new Date();
+
+    await mongo.recordFDAAccesses([
+      { ...entry, ...flushScope, trackerId: 'current', sequence: 1, das: {} },
+    ]);
+
+    const fda = await collection.findOne(flushScope);
+    expect(Object.keys(fda._accessFlushes).sort()).toEqual([
+      'current',
+      'recent',
+    ]);
+    expect(fda._accessFlushes.recent).toEqual({ sequence: 4, at: recentAt });
+    expect(fda._accessFlushes.current.sequence).toBe(1);
+    expect(fda._accessFlushes.current.at.getTime()).toBeGreaterThanOrEqual(
+      before.getTime() - 5000,
+    );
+    expect(fda.access.count).toBe(2);
+  });
+
+  test('does not double count a retry after migrating a legacy entry', async () => {
+    const collection = client.db().collection('fdas');
+    const flushScope = {
+      service: 'accounting-flushes',
+      servicePath: '/a',
+      fdaId: 'fda2',
+    };
+    await collection.insertOne({
+      ...flushScope,
+      _accessFlushes: { legacy: 7 },
+    });
+    const batch = {
+      ...entry,
+      ...flushScope,
+      trackerId: 'current',
+      sequence: 2,
+      das: {},
+    };
+
+    await mongo.recordFDAAccesses([batch]);
+    await mongo.recordFDAAccesses([batch]);
+
+    const fda = await collection.findOne(flushScope);
+    expect(fda.access.count).toBe(2);
+    expect(fda._accessFlushes).toEqual({
+      current: { sequence: 2, at: expect.any(Date) },
+    });
+  });
+
   test('isolates tenants and exposes persisted figures in both aggregation paths', async () => {
     await mongo.updateFDAStorage(
       scope.service,
