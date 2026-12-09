@@ -52,6 +52,9 @@ const DeleteObjectsCommandCtorMock = jest.fn(
     this.input = input;
   },
 );
+const GetObjectCommandCtorMock = jest.fn(function getObjectCommand(input) {
+  this.input = input;
+});
 const ListObjectsV2CommandCtorMock = jest.fn(
   function listObjectsV2Command(input) {
     this.input = input;
@@ -87,6 +90,7 @@ async function loadAwsModule() {
     HeadBucketCommand: headBucketCommandCtorMock,
     CopyObjectCommand: CopyObjectCommandCtorMock,
     DeleteObjectsCommand: DeleteObjectsCommandCtorMock,
+    GetObjectCommand: GetObjectCommandCtorMock,
     ListObjectsV2Command: ListObjectsV2CommandCtorMock,
   }));
 
@@ -142,6 +146,63 @@ describe('aws utils', () => {
     await expect(
       dropFile(currentS3Client, 'bucket-a', 'file-a'),
     ).resolves.toBeUndefined();
+  });
+
+  test('getObjectBuffer returns the content of the object', async () => {
+    const { getObjectBuffer } = await loadAwsModule();
+
+    currentS3Client.send.mockResolvedValueOnce({
+      Body: {
+        transformToByteArray: jest
+          .fn()
+          .mockResolvedValue(new TextEncoder().encode('id,value\n1,10\n')),
+      },
+    });
+
+    const content = await getObjectBuffer(
+      currentS3Client,
+      'bucket-a',
+      'tmp/sp/fda.upload/file.csv',
+    );
+
+    expect(Buffer.isBuffer(content)).toBe(true);
+    expect(content.toString()).toBe('id,value\n1,10\n');
+    expect(GetObjectCommandCtorMock).toHaveBeenCalledWith({
+      Bucket: 'bucket-a',
+      Key: 'tmp/sp/fda.upload/file.csv',
+    });
+  });
+
+  test('getObjectBuffer reports a missing object as S3ObjectNotFound', async () => {
+    const { getObjectBuffer } = await loadAwsModule();
+
+    currentS3Client.send.mockRejectedValueOnce(
+      Object.assign(new Error('missing'), {
+        name: 'NoSuchKey',
+        $metadata: { httpStatusCode: 404 },
+      }),
+    );
+
+    await expect(
+      getObjectBuffer(currentS3Client, 'bucket-a', 'file-a'),
+    ).rejects.toMatchObject({
+      status: 500,
+      type: 'S3ObjectNotFound',
+      message: 'File file-a not found in bucket bucket-a',
+    });
+  });
+
+  test('getObjectBuffer wraps other read errors with FDAError', async () => {
+    const { getObjectBuffer } = await loadAwsModule();
+
+    currentS3Client.send.mockRejectedValueOnce(new Error('read exploded'));
+
+    await expect(
+      getObjectBuffer(currentS3Client, 'bucket-a', 'file-a'),
+    ).rejects.toMatchObject({
+      status: 500,
+      type: 'S3ServerError',
+    });
   });
 
   test('dropFiles wraps delete errors with FDAError', async () => {
