@@ -299,13 +299,17 @@ Uploaded FDAs are datasource-less. They do not reference a PostgreSQL or MongoDB
 
 #### Conversion Process
 
-1. The file is stored temporarily (either on disk or in object storage) to avoid keeping the entire buffer in memory or
-   in the job queue.
-2. The content is parsed and converted to a canonical CSV format.
-3. The CSV is uploaded to object storage under a temporary key (`<fdaId>_<timestamp>.csv`). The directory used to store
-   that temporarly file is set by the env var `FDA_UPLOAD_TMP_DIR`.
+1. The API receives the file in a local directory (`FDA_UPLOAD_TMP_DIR`), copies it to the bucket of the service under
+   `tmp/<servicePath>/<fdaId>.upload/` and removes the local copy before answering. The upload job only carries the key
+   of that object, so the file is not kept in memory or in the job queue, and the API and the Fetcher can run on
+   different hosts without sharing any directory. If the copy fails, the FDA is not created and the request returns
+   `503 UploadError`, or `507 StorageQuotaExceeded` when the bucket quota is exceeded.
+2. The Fetcher reads the file from object storage, parses it and converts it to a canonical CSV format.
+3. The CSV is uploaded to object storage under a temporary key (`tmp/<fdaId>_<timestamp>.csv`).
 4. DuckDB reads the CSV using `read_csv_auto` and exports it to Parquet with optional partitioning and compression.
-5. The temporary CSV is deleted.
+5. The temporary CSV and the uploaded file are deleted, whether the upload job completes or fails. If the Fetcher stops
+   in the middle of the job, the uploaded file is kept so that the job can run again, and it is removed with the FDA if
+   the FDA is deleted.
 
 #### Handling Large Files
 

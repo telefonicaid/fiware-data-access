@@ -186,9 +186,10 @@ flowchart LR
 
 Both roles run from the same image. By default one process runs both, but they can be deployed as separate instances and
 scaled independently (for example, 2 API instances and 5 Fetchers), since they only coordinate through MongoDB and
-object storage. DuckDB is an embedded library inside each process, not a separate service. When the roles run on
-different hosts, `FDA_UPLOAD_TMP_DIR` must be a volume shared by API and Fetcher instances, because the API stores
-uploaded files there and the Fetcher reads them when it processes the upload job.
+object storage. DuckDB is an embedded library inside each process, not a separate service. Uploaded files also go
+through object storage: the API stores them in the bucket of the service before enqueuing the upload job, and the
+Fetcher reads them from there, so `FDA_UPLOAD_TMP_DIR` is a local directory of each API instance and does not need to be
+shared.
 
 Data is always read through a DA, `GET /{visibility}/fdas/{fdaId}/das/{daId}/data`, whatever the FDA type:
 

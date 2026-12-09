@@ -37,6 +37,8 @@ import {
 import pg from 'pg';
 import { MongoClient } from 'mongodb';
 import { spawn } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { registerDatasourcesIntegrationTests } from './suites/datasources.integration.tests.js';
 import { registerPlatformIntegrationTests } from './suites/platform.integration.tests.js';
@@ -96,6 +98,12 @@ export function runFDAIntegrationSuite({ mode, label }) {
 
     let minioHostPort;
     let minioUrl;
+    const apiUploadTmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'fda-uploads-api-'),
+    );
+    const fetcherUploadTmpDir = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'fda-uploads-fetcher-'),
+    );
     let mongoUri;
     let pgHost;
     let pgPort;
@@ -215,6 +223,9 @@ export function runFDAIntegrationSuite({ mode, label }) {
     afterAll(async () => {
       await stopApp();
       await Promise.allSettled([minio?.stop(), mongo?.stop(), postgis?.stop()]);
+      for (const dir of [apiUploadTmpDir, fetcherUploadTmpDir]) {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
     });
 
     async function resetMinioBucket() {
@@ -347,6 +358,7 @@ export function runFDAIntegrationSuite({ mode, label }) {
         stdio: ['ignore', 'pipe', 'pipe'],
         env: buildCommonEnv({
           FDA_SERVER_PORT: String(appPort),
+          FDA_UPLOAD_TMP_DIR: apiUploadTmpDir,
           FDA_ROLE_APISERVER: 'true',
           FDA_ROLE_FETCHER:
             mode === EXECUTION_MODES.COMBINED ? 'true' : 'false',
@@ -363,6 +375,7 @@ export function runFDAIntegrationSuite({ mode, label }) {
         fetcherProc = spawn(process.execPath, [entry], {
           stdio: ['ignore', 'pipe', 'pipe'],
           env: buildCommonEnv({
+            FDA_UPLOAD_TMP_DIR: fetcherUploadTmpDir,
             FDA_ROLE_APISERVER: 'false',
             FDA_ROLE_FETCHER: 'true',
             FDA_ROLE_SYNCQUERIES: 'false',
@@ -676,6 +689,8 @@ export function runFDAIntegrationSuite({ mode, label }) {
 
     registerUploadFdasIntegrationTests({
       getBaseUrl: () => baseUrl,
+      getMinioUrl: () => minioUrl,
+      apiUploadTmpDir,
       service,
       servicePath,
       visibility,
@@ -702,6 +717,7 @@ export function runFDAIntegrationSuite({ mode, label }) {
       service,
       visibility,
       httpReq,
+      httpMultipartReq,
     });
 
     registerLazyFdasIntegrationTests({

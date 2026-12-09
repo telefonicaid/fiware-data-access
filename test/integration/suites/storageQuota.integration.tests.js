@@ -43,6 +43,7 @@ export function registerStorageQuotaIntegrationTests({
   service: databaseName,
   visibility,
   httpReq,
+  httpMultipartReq,
 }) {
   const quotaService = 'quotaservice';
   const servicePath = '/quota';
@@ -366,5 +367,37 @@ export function registerStorageQuotaIntegrationTests({
       );
       await expect(versionsOf('quota_mixed')).resolves.toEqual(['v2']);
     }, 240_000);
+
+    test('an upload bigger than the bucket quota is rejected with 507 and creates no FDA', async () => {
+      const rows = Array.from(
+        { length: 40_000 },
+        (_, i) => `${i},${'x'.repeat(64)}`,
+      );
+      const uploadRes = await httpMultipartReq({
+        method: 'POST',
+        url: `${getBaseUrl()}/${visibility}/fdas/upload`,
+        headers,
+        fields: { id: 'quota_upload' },
+        file: {
+          fieldName: 'file',
+          filename: 'upload.csv',
+          contentType: 'text/csv',
+          content: Buffer.from(`id,payload\n${rows.join('\n')}\n`),
+        },
+      });
+
+      expect(uploadRes.status).toBe(507);
+      expect(uploadRes.json.error).toBe('StorageQuotaExceeded');
+
+      const fdaRes = await httpReq({
+        method: 'GET',
+        url: `${getBaseUrl()}/${visibility}/fdas/quota_upload`,
+        headers,
+      });
+      expect(fdaRes.status).toBe(404);
+      await expect(
+        listStoredKeys(`tmp/${storagePrefix}quota_upload.upload/`),
+      ).resolves.toEqual([]);
+    });
   });
 }

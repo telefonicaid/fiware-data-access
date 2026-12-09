@@ -52,6 +52,7 @@ import {
 import {
   getS3Client,
   newUpload,
+  getObjectBuffer,
   dropFile,
   moveObject,
   listObjects,
@@ -121,6 +122,7 @@ import {
 import { config } from './fdaConfig.js';
 import { FDAError, storageQuotaErrorFor } from './fdaError.js';
 import { normalizeDownloadPolicy } from './utils/downloadPolicy.js';
+import { extname } from 'node:path';
 
 import { getBasicLogger } from './utils/logger.js';
 import {
@@ -2716,6 +2718,37 @@ async function uploadCsvContentToObjectStorage(s3Client, bucket, path, body) {
   }
 }
 
+async function uploadFileToObjectStorage(s3Client, bucket, key, filePath) {
+  let body;
+  try {
+    const file = await fs.promises.open(filePath);
+    body = file.createReadStream({ autoClose: true });
+    await newUpload(
+      s3Client,
+      bucket,
+      key,
+      body,
+      Number(config.fileUpload?.partSizeMB) || 10,
+      Number(config.fileUpload?.queueSize) || 1,
+    ).done();
+  } catch (error) {
+    throw (
+      storageQuotaErrorFor(error, bucket) ??
+      new FDAError(
+        503,
+        'UploadError',
+        `Error uploading file to object storage: ${error.message}`,
+      )
+    );
+  } finally {
+    body?.destroy();
+  }
+}
+
+function getUploadTmpPath(fdaId, servicePath) {
+  return `tmp/${getFDAStoragePath(fdaId, servicePath)}.upload`;
+}
+
 async function createMongoFDAReader(
   service,
   datasourceId,
@@ -2807,6 +2840,11 @@ async function dropFDAStorage(service, fdaId, servicePath) {
     'FDA storage objects deleted',
   );
   await cleanTmpFolder(s3Client, bucketName, `tmp/${storagePath}.parquet`);
+  await cleanTmpFolder(
+    s3Client,
+    bucketName,
+    getUploadTmpPath(fdaId, servicePath),
+  );
 }
 
 async function cancelFDARecurringJobs(service, fdaId, servicePath) {
@@ -4219,23 +4257,104 @@ export async function uploadFDA({
   );
 
   logger.debug({ fdaId }, 'FDA record created');
-  const agenda = getAgenda();
-  await agenda.now('upload-fda', {
-    fdaId,
-    service,
-    servicePath: normalizedServicePath,
-    visibility: normalizedVisibility,
-    tempFilePath,
-    originalname,
-    mimetype,
-    description,
-    timeColumn,
-    objStgConf,
-    cached,
-    defaultDataAccessEnabled,
-  });
+  const s3Client = getS3Client(
+    `${config.objstg.protocol}://${config.objstg.endpoint}`,
+    config.objstg.usr,
+    config.objstg.pass,
+  );
+  const bucketName = getBucketNameFromService(service);
+  const uploadKey = `${getUploadTmpPath(fdaId, normalizedServicePath)}/${randomUUID()}${extname(originalname ?? '')}`;
+
+  try {
+    await uploadFileToObjectStorage(
+      s3Client,
+      bucketName,
+      uploadKey,
+      tempFilePath,
+    );
+    logger.debug(
+      { fdaId, uploadKey },
+      'Uploaded file stored in object storage',
+    );
+
+    const agenda = getAgenda();
+    await agenda.now('upload-fda', {
+      fdaId,
+      service,
+      servicePath: normalizedServicePath,
+      visibility: normalizedVisibility,
+      uploadKey,
+      originalname,
+      mimetype,
+      description,
+      timeColumn,
+      objStgConf,
+      cached,
+      defaultDataAccessEnabled,
+    });
+  } catch (error) {
+    await rollbackUploadFDA(
+      s3Client,
+      bucketName,
+      uploadKey,
+      service,
+      fdaId,
+      normalizedServicePath,
+    );
+    throw error;
+  }
 
   return { id: fdaId, status: 'pending' };
+}
+
+async function rollbackUploadFDA(
+  s3Client,
+  bucketName,
+  uploadKey,
+  service,
+  fdaId,
+  servicePath,
+) {
+  const [fileCleanup, fdaCleanup] = await Promise.allSettled([
+    dropFile(s3Client, bucketName, uploadKey),
+    rollbackFDAProvisioning(service, fdaId, servicePath),
+  ]);
+
+  if (fileCleanup.status === 'rejected') {
+    logger.warn(
+      { err: fileCleanup.reason, fdaId, uploadKey },
+      'Could not remove the uploaded file of a failed upload',
+    );
+  }
+  if (fdaCleanup.status === 'rejected') {
+    logger.warn(
+      { err: fdaCleanup.reason, fdaId },
+      'Could not remove the FDA of a failed upload',
+    );
+  }
+}
+
+async function readUploadedFile({
+  s3Client,
+  bucketName,
+  uploadKey,
+  tempFilePath,
+  fdaId,
+}) {
+  if (uploadKey) {
+    return await getObjectBuffer(s3Client, bucketName, uploadKey);
+  }
+
+  const fileBuffer = fs.readFileSync(tempFilePath);
+  try {
+    fs.unlinkSync(tempFilePath);
+  } catch (error) {
+    logger.warn(
+      { fdaId, tempFilePath, error: error.message },
+      'Failed to delete temp file immediately',
+    );
+  }
+  return fileBuffer;
 }
 
 export async function processUploadFDAJob({
@@ -4243,6 +4362,7 @@ export async function processUploadFDAJob({
   service,
   servicePath, // already normalized
   visibility,
+  uploadKey,
   tempFilePath,
   originalname,
   mimetype,
@@ -4252,27 +4372,23 @@ export async function processUploadFDAJob({
   defaultDataAccessEnabled,
 }) {
   const startedAt = Date.now();
-  let s3Client;
-  let bucketName;
+  const s3Client = getS3Client(
+    `${config.objstg.protocol}://${config.objstg.endpoint}`,
+    config.objstg.usr,
+    config.objstg.pass,
+  );
+  const bucketName = getBucketNameFromService(service);
   let tempKey;
   let conn;
 
   try {
-    const fileBuffer = fs.readFileSync(tempFilePath);
-    try {
-      if (tempFilePath && fs.existsSync(tempFilePath)) {
-        fs.unlinkSync(tempFilePath);
-        logger.debug(
-          { fdaId, tempFilePath },
-          'Temporary file deleted after reading',
-        );
-      }
-    } catch (error) {
-      logger.warn(
-        { fdaId, tempFilePath, error: error.message },
-        'Failed to delete temp file immediately',
-      );
-    }
+    const fileBuffer = await readUploadedFile({
+      s3Client,
+      bucketName,
+      uploadKey,
+      tempFilePath,
+      fdaId,
+    });
 
     const parsed = parseUploadedFile(fileBuffer, mimetype, originalname);
     const { headers, csvContent } = parsed;
@@ -4294,12 +4410,6 @@ export async function processUploadFDAJob({
       }
     }
 
-    s3Client = getS3Client(
-      `${config.objstg.protocol}://${config.objstg.endpoint}`,
-      config.objstg.usr,
-      config.objstg.pass,
-    );
-    bucketName = getBucketNameFromService(service);
     const storagePath = getFDAStoragePath(fdaId, servicePath);
     tempKey = `tmp/${fdaId}_${Date.now()}`;
 
@@ -4406,9 +4516,18 @@ export async function processUploadFDAJob({
       progress: 0,
       error: err.message,
     });
-    if (s3Client && bucketName && tempKey) {
+    if (tempKey) {
       await dropFile(s3Client, bucketName, `${tempKey}.csv`).catch(() => {});
     }
     throw err;
+  } finally {
+    if (uploadKey) {
+      await dropFile(s3Client, bucketName, uploadKey).catch((error) =>
+        logger.warn(
+          { err: error, fdaId, uploadKey },
+          'Could not remove the uploaded file from object storage',
+        ),
+      );
+    }
   }
 }
