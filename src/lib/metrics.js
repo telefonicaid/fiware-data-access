@@ -71,8 +71,9 @@ function formatLabels(labels) {
     return '';
   }
 
+  keys.sort((a, b) => a.localeCompare(b));
+
   return `{${keys
-    .sort((a, b) => a.localeCompare(b))
     .map((key) => `${key}="${escapeLabelValue(labels[key])}"`)
     .join(',')}}`;
 }
