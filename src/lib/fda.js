@@ -2268,7 +2268,7 @@ export async function processFDAAsync(
   refreshPolicy,
   objStgConf,
   datasourceId = DEFAULT_DATASOURCE_ID,
-  scheduledRefresh,
+  scheduledRefresh = null,
 ) {
   const fetchLock = { service, fdaId, servicePath, owner: randomUUID() };
 
@@ -3978,7 +3978,7 @@ function sanitizeDefaultDAParamBaseName(columnName) {
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
     .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replace(/(?:^_+)|(?:_+$)/g, '');
 
   if (!normalized) {
     return 'col';

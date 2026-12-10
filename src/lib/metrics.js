@@ -79,7 +79,7 @@ function formatLabels(labels) {
 }
 
 function getRouteLabel(req) {
-  if (req.route && req.route.path) {
+  if (req.route?.path) {
     const baseUrl = req.baseUrl || '';
     return `${baseUrl}${req.route.path}`;
   }
@@ -124,9 +124,7 @@ function observeDuration(labels, durationMs) {
   });
 }
 
-function getMetricsContentType(acceptHeader) {
-  const accept = acceptHeader || '';
-
+function getMetricsContentType(accept = '') {
   if (accept.includes('application/openmetrics-text')) {
     return {
       ok: true,
