@@ -733,6 +733,21 @@ function appendAgendaMetrics(lines, agenda) {
       })} ${item.count}`,
     );
   }
+
+  appendMetricHeader(
+    lines,
+    'fda_jobs_agenda_running_max_age_seconds',
+    'Seconds since the oldest running Agenda job of each name started.',
+    'gauge',
+  );
+
+  for (const item of agenda.runningMaxAge ?? []) {
+    lines.push(
+      `fda_jobs_agenda_running_max_age_seconds${formatLabels({
+        job_name: item.name,
+      })} ${item.seconds}`,
+    );
+  }
 }
 
 function appendMongoSnapshotMetrics(lines, mongoSnapshot) {
