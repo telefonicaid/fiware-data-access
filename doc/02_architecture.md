@@ -267,8 +267,10 @@ measurements, not cumulative totals.
 
 Each tracker process generates a new UUID at startup. `_accessFlushes` keeps one entry per tracker that has flushed
 accesses to the FDA. Every flush to the FDA removes the entries of trackers that have not flushed to it for 7 days, and
-the entries written by versions before this format, so restarts do not make the map grow without limit. This map is
-internal deduplication metadata, not an access history or a separate collection.
+the entries written by versions before this format, so restarts do not make the map grow without limit. The cleanup is
+opportunistic: it only happens as part of a flush, so an FDA that receives no more queries keeps its entries, old ones
+included, until it is queried again. Such a map no longer grows either, because entries are only added by flushes. This
+map is internal deduplication metadata, not an access history or a separate collection.
 
 The only effect of removing an entry is on a batch that the same tracker retries more than 7 days after its last flush
 to that FDA (for example, after MongoDB has been unreachable that long): if another tracker removed the entry in the
