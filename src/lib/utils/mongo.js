@@ -42,6 +42,7 @@ const logger = getBasicLogger();
 let isConnected = false;
 const MONGO_CONNECTION_TIMEOUT_MS = 5000;
 const DEFAULT_MONGO_CURSOR_CHUNK_SIZE = 1000;
+export const ACCESS_FLUSH_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 async function getDb() {
   if (!isConnected) {
@@ -984,6 +985,40 @@ export async function updateFDALastFetch(service, fdaId, servicePath) {
   );
 }
 
+function buildAccessFlushes(trackerId, sequence) {
+  return {
+    $mergeObjects: [
+      {
+        $arrayToObject: {
+          $filter: {
+            input: { $objectToArray: { $ifNull: ['$_accessFlushes', {}] } },
+            as: 'flush',
+            cond: {
+              $and: [
+                { $eq: [{ $type: '$$flush.v' }, 'object'] },
+                {
+                  $gte: [
+                    '$$flush.v.at',
+                    { $subtract: ['$$NOW', ACCESS_FLUSH_RETENTION_MS] },
+                  ],
+                },
+              ],
+            },
+          },
+        },
+      },
+      { [trackerId]: { sequence: { $literal: sequence }, at: '$$NOW' } },
+    ],
+  };
+}
+
+function lastAppliedFlush(trackerId) {
+  const flush = `$_accessFlushes.${trackerId}`;
+  return {
+    $ifNull: [{ $cond: [{ $isNumber: flush }, flush, `${flush}.sequence`] }, 0],
+  };
+}
+
 export async function recordFDAAccesses(entries) {
   if (!entries?.length) {
     return;
@@ -1040,7 +1075,7 @@ export async function recordFDAAccesses(entries) {
     }));
     const fields = {
       access: incrementAccess('$access', count, lastAccessAt),
-      [`_accessFlushes.${trackerId}`]: sequence,
+      _accessFlushes: buildAccessFlushes(trackerId, sequence),
     };
     if (branches.length > 0) {
       fields.das = {
@@ -1063,7 +1098,7 @@ export async function recordFDAAccesses(entries) {
           servicePath,
           fdaId,
           $expr: {
-            $lt: [{ $ifNull: [`$_accessFlushes.${trackerId}`, 0] }, sequence],
+            $lt: [lastAppliedFlush(trackerId), sequence],
           },
         },
         update: [{ $set: fields }],

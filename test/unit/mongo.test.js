@@ -178,10 +178,35 @@ describe('mongo utils', () => {
       service: 'svc',
       servicePath: '/sp',
       fdaId: 'fda1',
-      $expr: { $lt: [{ $ifNull: ['$_accessFlushes.tracker1', 0] }, 3] },
+      $expr: {
+        $lt: [
+          {
+            $ifNull: [
+              {
+                $cond: [
+                  { $isNumber: '$_accessFlushes.tracker1' },
+                  '$_accessFlushes.tracker1',
+                  '$_accessFlushes.tracker1.sequence',
+                ],
+              },
+              0,
+            ],
+          },
+          3,
+        ],
+      },
     });
     const fields = operations[0].updateOne.update[0].$set;
-    expect(fields['_accessFlushes.tracker1']).toBe(3);
+    const [keptFlushes, ownFlush] = fields._accessFlushes.$mergeObjects;
+    expect(ownFlush).toEqual({
+      tracker1: { sequence: { $literal: 3 }, at: '$$NOW' },
+    });
+    expect(keptFlushes.$arrayToObject.$filter.input).toEqual({
+      $objectToArray: { $ifNull: ['$_accessFlushes', {}] },
+    });
+    expect(keptFlushes.$arrayToObject.$filter.cond.$and[1]).toEqual({
+      $gte: ['$$flush.v.at', { $subtract: ['$$NOW', 7 * 24 * 60 * 60 * 1000] }],
+    });
     expect(fields.access.$mergeObjects[1].sinceLastFetch.$add[1]).toEqual({
       $cond: [
         { $eq: [{ $ifNull: ['$lastFetch', null] }, { $literal: lastFetch }] },
