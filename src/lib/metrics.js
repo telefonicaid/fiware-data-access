@@ -61,7 +61,7 @@ function escapeLabelValue(value) {
 }
 
 function labelsKey(labels) {
-  const keys = Object.keys(labels).sort();
+  const keys = Object.keys(labels).sort((a, b) => a.localeCompare(b));
   return keys.map((key) => `${key}=${labels[key]}`).join('|');
 }
 
@@ -71,8 +71,9 @@ function formatLabels(labels) {
     return '';
   }
 
+  keys.sort((a, b) => a.localeCompare(b));
+
   return `{${keys
-    .sort()
     .map((key) => `${key}="${escapeLabelValue(labels[key])}"`)
     .join(',')}}`;
 }
