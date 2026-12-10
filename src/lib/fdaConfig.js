@@ -59,6 +59,12 @@ const envVarsSchema = {
       type: 'number',
       default: 300000,
     },
+    FDA_PG_LOCK_TIMEOUT_MS: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 2147483647,
+      default: 0,
+    },
     FDA_OBJSTG_USER: {
       type: 'string',
       default: null,
@@ -245,6 +251,7 @@ export const config = {
       connectionTimeoutMillis: envVars.FDA_PG_POOL_CONN_TIMEOUT_MS,
       databaseIdleTimeoutMillis: envVars.FDA_PG_POOL_DB_IDLE_TIMEOUT_MS,
     },
+    lockTimeoutMs: envVars.FDA_PG_LOCK_TIMEOUT_MS,
   },
   objstg: {
     usr: envVars.FDA_OBJSTG_USER,
