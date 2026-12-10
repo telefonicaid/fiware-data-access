@@ -1012,6 +1012,13 @@ function buildAccessFlushes(trackerId, sequence) {
   };
 }
 
+function lastAppliedFlush(trackerId) {
+  const flush = `$_accessFlushes.${trackerId}`;
+  return {
+    $ifNull: [{ $cond: [{ $isNumber: flush }, flush, `${flush}.sequence`] }, 0],
+  };
+}
+
 export async function recordFDAAccesses(entries) {
   if (!entries?.length) {
     return;
@@ -1091,10 +1098,7 @@ export async function recordFDAAccesses(entries) {
           servicePath,
           fdaId,
           $expr: {
-            $lt: [
-              { $ifNull: [`$_accessFlushes.${trackerId}.sequence`, 0] },
-              sequence,
-            ],
+            $lt: [lastAppliedFlush(trackerId), sequence],
           },
         },
         update: [{ $set: fields }],

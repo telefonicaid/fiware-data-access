@@ -192,6 +192,93 @@ describe('Accounting persistence', () => {
     });
   });
 
+  test('applies concurrent flushes and retries of several trackers once each', async () => {
+    const collection = client.db().collection('fdas');
+    const flushScope = {
+      service: 'accounting-flushes',
+      servicePath: '/a',
+      fdaId: 'fda3',
+    };
+    await collection.insertOne(flushScope);
+    const batches = ['trackerA', 'trackerB', 'trackerC'].map((trackerId) => ({
+      ...entry,
+      ...flushScope,
+      trackerId,
+      sequence: 1,
+      das: {},
+    }));
+
+    await Promise.all(
+      [...batches, ...batches].map((batch) => mongo.recordFDAAccesses([batch])),
+    );
+
+    const fda = await collection.findOne(flushScope);
+    expect(fda.access.count).toBe(6);
+    expect(Object.keys(fda._accessFlushes).sort()).toEqual([
+      'trackerA',
+      'trackerB',
+      'trackerC',
+    ]);
+  });
+
+  test('ignores a retry that arrives after another tracker has flushed', async () => {
+    const collection = client.db().collection('fdas');
+    const flushScope = {
+      service: 'accounting-flushes',
+      servicePath: '/a',
+      fdaId: 'fda4',
+    };
+    await collection.insertOne(flushScope);
+    const batchA = {
+      ...entry,
+      ...flushScope,
+      trackerId: 'trackerA',
+      sequence: 1,
+      das: {},
+    };
+
+    await mongo.recordFDAAccesses([batchA]);
+    await mongo.recordFDAAccesses([{ ...batchA, trackerId: 'trackerB' }]);
+    await mongo.recordFDAAccesses([batchA]);
+    await mongo.recordFDAAccesses([{ ...batchA, sequence: 2 }]);
+
+    const fda = await collection.findOne(flushScope);
+    expect(fda.access.count).toBe(6);
+    expect(fda._accessFlushes.trackerA.sequence).toBe(2);
+    expect(fda._accessFlushes.trackerB.sequence).toBe(1);
+  });
+
+  test('ignores a retry recorded in a legacy entry of the same tracker', async () => {
+    const collection = client.db().collection('fdas');
+    const flushScope = {
+      service: 'accounting-flushes',
+      servicePath: '/a',
+      fdaId: 'fda5',
+    };
+    await collection.insertOne({
+      ...flushScope,
+      access: { count: 10, sinceLastFetch: 0, lastAccessAt: null },
+      _accessFlushes: { trackerA: 3 },
+    });
+    const batch = {
+      ...entry,
+      ...flushScope,
+      trackerId: 'trackerA',
+      sequence: 3,
+      das: {},
+    };
+
+    await mongo.recordFDAAccesses([batch]);
+    expect((await collection.findOne(flushScope)).access.count).toBe(10);
+
+    await mongo.recordFDAAccesses([{ ...batch, sequence: 4 }]);
+    const fda = await collection.findOne(flushScope);
+    expect(fda.access.count).toBe(12);
+    expect(fda._accessFlushes).toEqual({
+      trackerA: { sequence: 4, at: expect.any(Date) },
+    });
+  });
+
   test('isolates tenants and exposes persisted figures in both aggregation paths', async () => {
     await mongo.updateFDAStorage(
       scope.service,

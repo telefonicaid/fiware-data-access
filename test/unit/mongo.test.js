@@ -179,7 +179,21 @@ describe('mongo utils', () => {
       servicePath: '/sp',
       fdaId: 'fda1',
       $expr: {
-        $lt: [{ $ifNull: ['$_accessFlushes.tracker1.sequence', 0] }, 3],
+        $lt: [
+          {
+            $ifNull: [
+              {
+                $cond: [
+                  { $isNumber: '$_accessFlushes.tracker1' },
+                  '$_accessFlushes.tracker1',
+                  '$_accessFlushes.tracker1.sequence',
+                ],
+              },
+              0,
+            ],
+          },
+          3,
+        ],
       },
     });
     const fields = operations[0].updateOne.update[0].$set;
