@@ -59,6 +59,12 @@ const envVarsSchema = {
       type: 'number',
       default: 300000,
     },
+    FDA_PG_LOCK_TIMEOUT_MS: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 2147483647,
+      default: 0,
+    },
     FDA_OBJSTG_USER: {
       type: 'string',
       default: null,
@@ -78,6 +84,18 @@ const envVarsSchema = {
     FDA_OBJSTG_MAX_POOL_SIZE: {
       type: 'number',
       default: 10,
+    },
+    FDA_OBJSTG_CONNECTION_TIMEOUT_MS: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 2147483647,
+      default: 10000,
+    },
+    FDA_OBJSTG_SOCKET_TIMEOUT_MS: {
+      type: 'integer',
+      minimum: 0,
+      maximum: 2147483647,
+      default: 300000,
     },
     FDA_OBJSTG_EXTENSIONS_DIR: {
       type: 'string',
@@ -233,6 +251,7 @@ export const config = {
       connectionTimeoutMillis: envVars.FDA_PG_POOL_CONN_TIMEOUT_MS,
       databaseIdleTimeoutMillis: envVars.FDA_PG_POOL_DB_IDLE_TIMEOUT_MS,
     },
+    lockTimeoutMs: envVars.FDA_PG_LOCK_TIMEOUT_MS,
   },
   objstg: {
     usr: envVars.FDA_OBJSTG_USER,
@@ -240,6 +259,8 @@ export const config = {
     protocol: envVars.FDA_OBJSTG_PROTOCOL,
     endpoint: envVars.FDA_OBJSTG_ENDPOINT,
     maxPoolSize: envVars.FDA_OBJSTG_MAX_POOL_SIZE,
+    connectionTimeoutMs: envVars.FDA_OBJSTG_CONNECTION_TIMEOUT_MS,
+    socketTimeoutMs: envVars.FDA_OBJSTG_SOCKET_TIMEOUT_MS,
     extensionsDir: envVars.FDA_OBJSTG_EXTENSIONS_DIR,
   },
   duckdb: {

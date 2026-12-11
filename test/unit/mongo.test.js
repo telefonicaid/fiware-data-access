@@ -1218,12 +1218,22 @@ describe('mongo utils', () => {
         .mockResolvedValueOnce(7)
         .mockResolvedValueOnce(2)
         .mockResolvedValueOnce(1),
-      aggregate: jest.fn().mockReturnValue({
-        toArray: jest.fn().mockResolvedValue([
-          { _id: 'refresh-fda', count: 5 },
-          { _id: 'clean-partition', count: 2 },
-        ]),
-      }),
+      aggregate: jest
+        .fn()
+        .mockReturnValueOnce({
+          toArray: jest.fn().mockResolvedValue([
+            { _id: 'refresh-fda', count: 5 },
+            { _id: 'clean-partition', count: 2 },
+          ]),
+        })
+        .mockReturnValueOnce({
+          toArray: jest.fn().mockResolvedValue([
+            {
+              _id: 'refresh-fda',
+              oldestRunAt: new Date('2026-12-10T09:58:30.000Z'),
+            },
+          ]),
+        }),
     };
     dbMock.collection.mockImplementation((name) => {
       if (name === 'fdas') {
@@ -1235,7 +1245,12 @@ describe('mongo utils', () => {
       return collectionMock;
     });
 
-    await expect(getOperationalCollectionsSnapshot()).resolves.toEqual({
+    jest.useFakeTimers({ now: new Date('2026-12-10T10:00:00.900Z') });
+    const snapshot = await getOperationalCollectionsSnapshot().finally(() =>
+      jest.useRealTimers(),
+    );
+
+    expect(snapshot).toEqual({
       fdasTotal: 3,
       dasTotal: 4,
       fdasByStatus: [
@@ -1251,6 +1266,7 @@ describe('mongo utils', () => {
           { name: 'refresh-fda', count: 5 },
           { name: 'clean-partition', count: 2 },
         ],
+        runningMaxAge: [{ name: 'refresh-fda', seconds: 90 }],
       },
     });
   });

@@ -1488,6 +1488,7 @@ export async function getOperationalCollectionsSnapshot() {
     agendaFailed,
     agendaLocked,
     agendaByName,
+    agendaRunning,
   ] = await Promise.all([
     fdasCollection.countDocuments({}),
     fdasCollection
@@ -1546,7 +1547,30 @@ export async function getOperationalCollectionsSnapshot() {
         },
       ])
       .toArray(),
+    agendaCollection
+      .aggregate([
+        {
+          $match: {
+            lockedAt: { $ne: null },
+            lastRunAt: { $ne: null },
+            $expr: {
+              $or: [
+                { $eq: [{ $ifNull: ['$lastFinishedAt', null] }, null] },
+                { $gt: ['$lastRunAt', '$lastFinishedAt'] },
+              ],
+            },
+          },
+        },
+        {
+          $group: {
+            _id: { $ifNull: ['$name', 'unknown'] },
+            oldestRunAt: { $min: '$lastRunAt' },
+          },
+        },
+      ])
+      .toArray(),
   ]);
+  const snapshotTime = Date.now();
 
   return {
     fdasTotal,
@@ -1567,6 +1591,13 @@ export async function getOperationalCollectionsSnapshot() {
       byName: agendaByName.map((item) => ({
         name: item._id,
         count: item.count,
+      })),
+      runningMaxAge: agendaRunning.map((item) => ({
+        name: item._id,
+        seconds: Math.max(
+          0,
+          Math.floor((snapshotTime - new Date(item.oldestRunAt)) / 1000),
+        ),
       })),
     },
   };

@@ -66,6 +66,7 @@ import { registerStorageCleanupIntegrationTests } from './suites/storageCleanup.
 import { registerStorageQuotaIntegrationTests } from './suites/storageQuota.integration.tests.js';
 import { registerFdaAccoutingIntegrationTests } from './suites/fdaAccounting.integration.tests.js';
 import { registerPgConnectionLossIntegrationTests } from './suites/pgConnectionLoss.integration.tests.js';
+import { registerPgLockTimeoutIntegrationTests } from './suites/pgLockTimeout.integration.tests.js';
 import { registerLazyFdasIntegrationTests } from './suites/lazyFdas.integration.tests.js';
 import {
   httpReq,
@@ -307,6 +308,7 @@ export function runFDAIntegrationSuite({ mode, label }) {
         FDA_DUCKDB_TEMP_DIR: '${duckdbDir}/temp',
         FDA_MAX_CONCURRENT_REFRESH_JOBS: '1',
         FDA_FETCHER_BUSY_RETRY_MS: '500',
+        FDA_PG_LOCK_TIMEOUT_MS: '3000',
         FDA_ON_DEMAND_WAIT_TIMEOUT_MS: String(ON_DEMAND_WAIT_TIMEOUT_MS),
         ...overrides,
       };
@@ -737,6 +739,16 @@ export function runFDAIntegrationSuite({ mode, label }) {
       getPgPort: () => pgPort,
       service,
       servicePath,
+      visibility,
+      httpReq,
+      waitUntilFDACompleted,
+    });
+
+    registerPgLockTimeoutIntegrationTests({
+      getBaseUrl: () => baseUrl,
+      getPgHost: () => pgHost,
+      getPgPort: () => pgPort,
+      service,
       visibility,
       httpReq,
       waitUntilFDACompleted,
