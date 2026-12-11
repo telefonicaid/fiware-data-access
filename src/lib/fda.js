@@ -3978,7 +3978,7 @@ function sanitizeDefaultDAParamBaseName(columnName) {
     .toLowerCase()
     .replace(/[^a-z0-9_]/g, '_')
     .replace(/_+/g, '_')
-    .replace(/(?:^_+)|(?:_+$)/g, '');
+    .replaceAll(/(?:^_+)|(?:_+$)/g, '');
 
   if (!normalized) {
     return 'col';
