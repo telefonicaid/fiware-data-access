@@ -3035,13 +3035,13 @@ async function publishTmpPartitions(
       s3Client,
       bucket,
       `${bucket}/${tempPartition}`,
-      tempPartition.replace('tmp/', ''),
+      tempPartition.replaceAll('tmp/', ''),
     );
     await dropFile(s3Client, bucket, tempPartition);
   }
 
   const rewrittenPartitions = new Set(
-    objectsList.map((key) => key.replace('tmp/', '')),
+    objectsList.map((key) => key.replaceAll('tmp/', '')),
   );
   const rewrittenDirs = new Set(
     [...rewrittenPartitions].map((key) => key.slice(0, key.lastIndexOf('/'))),
