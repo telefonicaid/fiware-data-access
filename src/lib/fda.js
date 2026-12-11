@@ -2268,7 +2268,7 @@ export async function processFDAAsync(
   refreshPolicy,
   objStgConf,
   datasourceId = DEFAULT_DATASOURCE_ID,
-  scheduledRefresh,
+  scheduledRefresh = null,
 ) {
   const fetchLock = { service, fdaId, servicePath, owner: randomUUID() };
 
@@ -3976,9 +3976,9 @@ function quoteDuckDBIdentifier(identifier) {
 function sanitizeDefaultDAParamBaseName(columnName) {
   const normalized = String(columnName)
     .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '_')
-    .replace(/_+/g, '_')
-    .replace(/^_+|_+$/g, '');
+    .replaceAll(/[^a-z0-9_]/g, '_')
+    .replaceAll(/_+/g, '_')
+    .replaceAll(/(?:^_)|(?:_$)/g, '');
 
   if (!normalized) {
     return 'col';

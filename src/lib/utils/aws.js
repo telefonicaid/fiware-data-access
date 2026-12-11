@@ -244,7 +244,7 @@ export async function createBucket(s3Client, bucket) {
     await s3Client.send(new HeadBucketCommand({ Bucket: bucket }));
     logger.info(`Bucket "${bucket}" already exists.`);
   } catch (err) {
-    if (err.$metadata && err.$metadata.httpStatusCode === 404) {
+    if (err.$metadata?.httpStatusCode === 404) {
       logger.info(`Bucket "${bucket}" not found. Creating...`);
 
       await s3Client.send(new CreateBucketCommand({ Bucket: bucket }));

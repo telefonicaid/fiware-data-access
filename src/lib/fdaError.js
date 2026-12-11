@@ -25,7 +25,7 @@
 import { STORAGE_QUOTA_PATTERN } from './constants.js';
 
 export class FDAError extends Error {
-  constructor(status = 500, type = 'InternalServerError', message) {
+  constructor(status = 500, type = 'InternalServerError', message = '') {
     super(message);
 
     this.name = this.constructor.name;
