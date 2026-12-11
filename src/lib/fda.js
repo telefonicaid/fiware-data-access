@@ -3035,13 +3035,13 @@ async function publishTmpPartitions(
       s3Client,
       bucket,
       `${bucket}/${tempPartition}`,
-      tempPartition.replaceAll('tmp/', ''),
+      tempPartition.replace('tmp/', ''),
     );
     await dropFile(s3Client, bucket, tempPartition);
   }
 
   const rewrittenPartitions = new Set(
-    objectsList.map((key) => key.replaceAll('tmp/', '')),
+    objectsList.map((key) => key.replace('tmp/', '')),
   );
   const rewrittenDirs = new Set(
     [...rewrittenPartitions].map((key) => key.slice(0, key.lastIndexOf('/'))),
@@ -3976,9 +3976,9 @@ function quoteDuckDBIdentifier(identifier) {
 function sanitizeDefaultDAParamBaseName(columnName) {
   const normalized = String(columnName)
     .toLowerCase()
-    .replace(/[^a-z0-9_]/g, '_')
-    .replace(/_+/g, '_')
-    .replaceAll(/(?:^_+)|(?:_+$)/g, '');
+    .replaceAll(/[^a-z0-9_]/g, '_')
+    .replaceAll(/_+/g, '_')
+    .replaceAll(/(?:^_)|(?:_$)/g, '');
 
   if (!normalized) {
     return 'col';
