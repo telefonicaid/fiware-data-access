@@ -920,7 +920,7 @@ function replaceNamedParamsWithPositional(query, params) {
   const values = [];
 
   const text = query.replaceAll(/\$([A-Za-z_]\w*)/g, (_m, name) => {
-    if (!Object.prototype.hasOwnProperty.call(params, name)) {
+    if (!Object.hasOwn(params, name)) {
       /* c8 ignore next 5 */
       throw new FDAError(
         400,
@@ -1591,9 +1591,9 @@ export async function putFDA(
 ) {
   const normalizedServicePath = normalizeServicePath(servicePath);
   const fda =
-    visibility !== undefined
-      ? await getAccessibleFDA(service, fdaId, visibility, servicePath)
-      : await getStoredFDA(service, fdaId, normalizedServicePath);
+    visibility === undefined
+      ? await getStoredFDA(service, fdaId, normalizedServicePath)
+      : await getAccessibleFDA(service, fdaId, visibility, servicePath);
 
   assertFDAIsCached(fda, fdaId);
 
@@ -3776,18 +3776,20 @@ async function buildDefaultDataAccessDefinition(
 
   if (resolvedTimeColumn) {
     const quotedTimeColumn = quoteDuckDBIdentifier(resolvedTimeColumn);
-    params.push({ name: 'start', default: null });
-    params.push({ name: 'finish', default: null });
-    filters.push(
-      `($start IS NULL OR CAST(${quotedTimeColumn} AS TIMESTAMP) >= CAST($start AS TIMESTAMP))`,
+    params.push(
+      { name: 'start', default: null },
+      { name: 'finish', default: null },
     );
     filters.push(
+      `($start IS NULL OR CAST(${quotedTimeColumn} AS TIMESTAMP) >= CAST($start AS TIMESTAMP))`,
       `($finish IS NULL OR CAST(${quotedTimeColumn} AS TIMESTAMP) <= CAST($finish AS TIMESTAMP))`,
     );
   }
 
-  params.push({ name: 'pageSize', default: '9223372036854775807' });
-  params.push({ name: 'pageStart', default: 0 });
+  params.push(
+    { name: 'pageSize', default: '9223372036854775807' },
+    { name: 'pageStart', default: 0 },
+  );
 
   const whereClause =
     filters.length > 0 ? ` WHERE ${filters.join(' AND ')}` : '';
@@ -3970,7 +3972,7 @@ function getSchemaPartitionPath(partitionType) {
 }
 
 function quoteDuckDBIdentifier(identifier) {
-  return `"${String(identifier).replace(/"/g, '""')}"`;
+  return `"${String(identifier).replaceAll('"', '""')}"`;
 }
 
 function sanitizeDefaultDAParamBaseName(columnName) {
@@ -3984,7 +3986,7 @@ function sanitizeDefaultDAParamBaseName(columnName) {
     return 'col';
   }
 
-  if (/^[0-9]/.test(normalized)) {
+  if (/^\d/.test(normalized)) {
     return `col_${normalized}`;
   }
 
