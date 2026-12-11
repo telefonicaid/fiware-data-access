@@ -132,19 +132,25 @@ Environment variables control **pool behavior**:
 | `FDA_PG_POOL_IDLE_TIMEOUT_MS`    | ✓        | number | Milliseconds before an idle PostgreSQL pooled connection is closed. Default `10000`.                   |
 | `FDA_PG_POOL_CONN_TIMEOUT_MS`    | ✓        | number | Milliseconds to wait when acquiring a PostgreSQL pooled connection before timing out. Default `5000`.  |
 | `FDA_PG_POOL_DB_IDLE_TIMEOUT_MS` | ✓        | number | Milliseconds of pool inactivity before closing the whole pool for a target database. Default `300000`. |
+| `FDA_PG_LOCK_TIMEOUT_MS`         | ✓        | number | Milliseconds a query waits for a lock in PostgreSQL before failing. `0` disables it. Default `0`.      |
 
 ### Object bucket-based storage system
 
 Variabes related to the object bucket-based storage system:
 
-| Variable                    | Optional | Type   | Description                                                                                          |
-| --------------------------- | -------- | ------ | ---------------------------------------------------------------------------------------------------- |
-| `FDA_OBJSTG_USER`           |          | string | User to connect to the object bucket-based storage system.                                           |
-| `FDA_OBJSTG_PASSWORD`       |          | string | Password to connect to the object bucket-based storage system.                                       |
-| `FDA_OBJSTG_PROTOCOL`       | ✓        | string | Protocol (http or https) to connect to the object bucket-based storage system. Default value `https` |
-| `FDA_OBJSTG_ENDPOINT`       |          | string | Endpoint (host and port) to connect to the object bucket-based storage system.                       |
-| `FDA_OBJSTG_MAX_POOL_SIZE`  | ✓        | number | Max Pool size for connections pool for object storage. Default is 10                                 |
-| `FDA_OBJSTG_EXTENSIONS_DIR` | ✓        | string | Path to the directory to store the `duckDb` extensions. Default value `./duckdb_extensions`          |
+| Variable                           | Optional | Type   | Description                                                                                          |
+| ---------------------------------- | -------- | ------ | ---------------------------------------------------------------------------------------------------- |
+| `FDA_OBJSTG_USER`                  |          | string | User to connect to the object bucket-based storage system.                                           |
+| `FDA_OBJSTG_PASSWORD`              |          | string | Password to connect to the object bucket-based storage system.                                       |
+| `FDA_OBJSTG_PROTOCOL`              | ✓        | string | Protocol (http or https) to connect to the object bucket-based storage system. Default value `https` |
+| `FDA_OBJSTG_ENDPOINT`              |          | string | Endpoint (host and port) to connect to the object bucket-based storage system.                       |
+| `FDA_OBJSTG_MAX_POOL_SIZE`         | ✓        | number | Max Pool size for connections pool for object storage. Default is 10                                 |
+| `FDA_OBJSTG_EXTENSIONS_DIR`        | ✓        | string | Path to the directory to store the `duckDb` extensions. Default value `./duckdb_extensions`          |
+| `FDA_OBJSTG_CONNECTION_TIMEOUT_MS` | ✓        | number | Milliseconds to connect to the object storage before failing. `0` disables it. Default `10000`.      |
+| `FDA_OBJSTG_SOCKET_TIMEOUT_MS`     | ✓        | number | Milliseconds without activity in a request to the object storage before failing. Default `300000`.   |
+
+`FDA_PG_LOCK_TIMEOUT_MS` and the object storage timeouts are explained in
+[Jobs that do not end](AdvancedTopics/async_processing_and_jobs.md#jobs-that-do-not-end).
 
 ### DuckDB
 
@@ -222,6 +228,7 @@ FDA_PG_POOL_MAX=10
 FDA_PG_POOL_IDLE_TIMEOUT_MS=10000
 FDA_PG_POOL_CONN_TIMEOUT_MS=5000
 FDA_PG_POOL_DB_IDLE_TIMEOUT_MS=300000
+FDA_PG_LOCK_TIMEOUT_MS=0
 
 # Object Bucket-Based Storage System
 FDA_OBJSTG_USER=exampleUser
@@ -229,6 +236,8 @@ FDA_OBJSTG_PASSWORD=examplePass
 FDA_OBJSTG_PROTOCOL=http
 FDA_OBJSTG_ENDPOINT=endpoint:port
 FDA_OBJSTG_MAX_POOL_SIZE=10
+FDA_OBJSTG_CONNECTION_TIMEOUT_MS=10000
+FDA_OBJSTG_SOCKET_TIMEOUT_MS=300000
 
 # MONGODB
 FDA_MONGO_URI=mongodb://exampleUser:examplePassword@endpoint:port
@@ -434,6 +443,8 @@ fda_jobs_agenda_failed_total 0
 fda_jobs_agenda_locked_total 0
 # HELP fda_jobs_agenda_by_name Number of Agenda jobs by job name.
 # TYPE fda_jobs_agenda_by_name gauge
+# HELP fda_jobs_agenda_running_max_age_seconds Seconds since the oldest running Agenda job of each name started.
+# TYPE fda_jobs_agenda_running_max_age_seconds gauge
 # HELP fda_process_resident_memory_bytes Resident memory size in bytes.
 # TYPE fda_process_resident_memory_bytes gauge
 fda_process_resident_memory_bytes 152313856
