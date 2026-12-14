@@ -41,6 +41,11 @@ const logger = getBasicLogger();
 const pools = new Map();
 const PG_KEEPALIVE_INITIAL_DELAY_MS = 60 * 1000;
 
+function getLockTimeoutConfig() {
+  const lockTimeoutMs = Number(config.pg.lockTimeoutMs);
+  return lockTimeoutMs > 0 ? { lock_timeout: lockTimeoutMs } : {};
+}
+
 function getPoolKey(username, password, host, port, database) {
   return JSON.stringify({ username, password, host, port, database });
 }
@@ -111,6 +116,7 @@ export function getPgPool(username, password, host, port, database) {
     connectionTimeoutMillis: config.pg.pool.connectionTimeoutMillis,
     keepAlive: true,
     keepAliveInitialDelayMillis: PG_KEEPALIVE_INITIAL_DELAY_MS,
+    ...getLockTimeoutConfig(),
   });
 
   pool.on('error', (err) => {
@@ -223,6 +229,7 @@ export function getPgClient(username, password, host, port, database) {
     port,
     database,
     application_name: 'fda',
+    ...getLockTimeoutConfig(),
   });
 }
 

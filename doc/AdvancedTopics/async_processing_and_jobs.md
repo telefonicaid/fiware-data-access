@@ -229,8 +229,8 @@ expected can be found in the logs by its FDA and `durationMs`:
 job=refresh-fda | service=trantor | servicePath=/public | fdaId=fda_alarms | durationMs=600000 | msg=[Jobs] Job still running, lock renewed
 ```
 
-PostgreSQL connections use TCP keepalive, so if the database host or the network goes down during a fetch, the fetch
-fails in a little over a minute instead of hanging.
+How long a job can wait for the source or the object storage before failing is described in
+[Jobs that do not end](#jobs-that-do-not-end).
 
 The lock of a job does not prevent two different jobs of the same FDA from running at once, for example its recurring
 refresh and its consistency refresh, or a manual refresh. That is what the FDA lock does.
@@ -272,6 +272,48 @@ Other operations on the FDA do not take the lock:
 
 A refresh that hangs keeps the FDA lock, as it keeps the lock of its job, and the other refreshes of that FDA are
 retried until the Fetcher is restarted.
+
+### Jobs that do not end
+
+Since the lock of a job is renewed while it runs, a job that waits forever for an answer keeps its concurrency slot, and
+its FDA stays `fetching`, until the Fetcher is restarted. With `FDA_MAX_CONCURRENT_REFRESH_JOBS=1`, one such job stops
+every refresh of its type in that Fetcher. To avoid it, the connections a job uses have time limits. When one of them is
+reached the job fails as any other failure: the FDA ends `failed` with the error, the locks are released, and the next
+refresh runs normally.
+
+| Waiting for                                    | Limit                                                                                          |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Object storage, from the S3 client             | `FDA_OBJSTG_CONNECTION_TIMEOUT_MS` (10 seconds) and `FDA_OBJSTG_SOCKET_TIMEOUT_MS` (5 minutes) |
+| Object storage, from DuckDB (reads and writes) | DuckDB `http_timeout` (30 seconds) and `http_retries` (3), its defaults                        |
+| PostgreSQL host or network down                | TCP keepalive: the fetch fails in a little over a minute                                       |
+| A lock in PostgreSQL (e.g. an `ALTER TABLE`)   | `FDA_PG_LOCK_TIMEOUT_MS`, disabled by default                                                  |
+| A PostgreSQL query that runs for a long time   | None: a query may legitimately run for hours                                                   |
+| A MongoDB source                               | None beyond the TCP keepalive of the MongoDB driver                                            |
+
+Points to take into account when setting them:
+
+-   `FDA_OBJSTG_SOCKET_TIMEOUT_MS` is a time **without activity**, not a limit on the duration of a request: an upload
+    or a download that keeps moving data is never cut. Copying an object is the exception: the object storage may send
+    nothing until the copy ends, so the value must be higher than the time it takes to copy the largest Parquet file.
+-   The S3 client retries a request that times out (3 attempts), so a request to an object storage that does not answer
+    fails after about three times `FDA_OBJSTG_SOCKET_TIMEOUT_MS`.
+-   `FDA_PG_LOCK_TIMEOUT_MS` applies to every connection to a PostgreSQL datasource, including the queries of the API
+    (validation and only-fresh FDAs). A query waiting for a lock is common during maintenance of the source
+    (`ALTER TABLE`, `VACUUM FULL`, `TRUNCATE`), so a few minutes is a reasonable value. The validation that a refresh
+    request (`PUT`) runs on strict FDAs is affected too: it returns `400 InvalidParam` with the lock timeout as cause.
+    It is sent as a connection parameter, and some poolers in front of PostgreSQL (for example PgBouncer without
+    `ignore_startup_parameters`) reject it.
+
+The limits cover the known causes of a job that does not end, not every possible one. To find a job that has been
+running for too long, besides the `[Jobs] Job still running, lock renewed` logs above, `GET /metrics` exposes
+`fda_jobs_agenda_running_max_age_seconds`, the seconds since the oldest running job of each name started:
+
+```
+fda_jobs_agenda_running_max_age_seconds{job_name="refresh-fda-recurring"} 4200
+```
+
+It is computed from MongoDB, so it covers every Fetcher even when they run apart from the API. An alert when it grows
+beyond the longest expected refresh detects a job that does not end.
 
 ---
 

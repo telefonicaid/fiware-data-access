@@ -174,6 +174,40 @@ describe('pg utils', () => {
     expect(client).toBe(currentClient);
   });
 
+  test('pools and clients set lock_timeout only when FDA_PG_LOCK_TIMEOUT_MS is positive', async () => {
+    currentClient.query.mockResolvedValue({ rows: [] });
+    const creds = {
+      username: 'u',
+      password: 'p',
+      host: 'h',
+      port: 5432,
+    };
+
+    try {
+      config.pg.lockTimeoutMs = 3000;
+      await runPgQuery({ ...creds, database: 'svc_db_lock' }, 'SELECT 1');
+      getPgClient('u', 'p', 'h', 5432, 'svc_db_lock');
+
+      expect(poolCtorMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lock_timeout: 3000 }),
+      );
+      expect(clientCtorMock).toHaveBeenLastCalledWith(
+        expect.objectContaining({ lock_timeout: 3000 }),
+      );
+
+      config.pg.lockTimeoutMs = 0;
+      await runPgQuery({ ...creds, database: 'svc_db_no_lock' }, 'SELECT 1');
+      getPgClient('u', 'p', 'h', 5432, 'svc_db_no_lock');
+
+      expect(poolCtorMock.mock.lastCall[0]).not.toHaveProperty('lock_timeout');
+      expect(clientCtorMock.mock.lastCall[0]).not.toHaveProperty(
+        'lock_timeout',
+      );
+    } finally {
+      delete config.pg.lockTimeoutMs;
+    }
+  });
+
   test('uploadTable returns extracted CSV bytes without buffering the source', async () => {
     currentClient.query.mockReturnValue({ destroy: jest.fn() });
     pipelineMock.mockImplementationOnce(async (source, destination) => {

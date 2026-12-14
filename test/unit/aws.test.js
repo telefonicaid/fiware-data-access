@@ -110,6 +110,22 @@ describe('aws utils', () => {
     jest.clearAllMocks();
   });
 
+  test('getS3Client sets the connection and inactivity timeouts from config', async () => {
+    const { getS3Client } = await loadAwsModule();
+    const { config } = await import('../../src/lib/fdaConfig.js');
+
+    getS3Client('http://minio:9000', 'user', 'pass');
+
+    expect(s3ClientCtorMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requestHandler: {
+          connectionTimeout: config.objstg.connectionTimeoutMs,
+          socketTimeout: config.objstg.socketTimeoutMs,
+        },
+      }),
+    );
+  });
+
   test('destroyS3Client calls destroy method on S3 client', async () => {
     const { getS3Client, destroyS3Client } = await loadAwsModule();
 

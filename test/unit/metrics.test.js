@@ -97,3 +97,37 @@ describe('metrics DuckDB memory', () => {
     expect(payload).not.toHaveProperty('duckdb');
   });
 });
+
+describe('metrics Agenda jobs', () => {
+  test('buildMetricsText exposes the age of the oldest running job of each name', async () => {
+    getDuckDBMemorySnapshotMock.mockResolvedValue(null);
+    getOperationalCollectionsSnapshotMock.mockResolvedValueOnce({
+      fdasTotal: 0,
+      dasTotal: 0,
+      fdasByStatus: [],
+      fdasByServiceAndPath: [],
+      agenda: {
+        total: 2,
+        failed: 0,
+        locked: 2,
+        byName: [{ name: 'refresh-fda-recurring', count: 2 }],
+        runningMaxAge: [
+          { name: 'refresh-fda-recurring', seconds: 4200 },
+          { name: 'upload-fda', seconds: 12 },
+        ],
+      },
+    });
+
+    const text = await buildMetricsText();
+
+    expect(text).toContain(
+      '# TYPE fda_jobs_agenda_running_max_age_seconds gauge',
+    );
+    expect(text).toContain(
+      'fda_jobs_agenda_running_max_age_seconds{job_name="refresh-fda-recurring"} 4200',
+    );
+    expect(text).toContain(
+      'fda_jobs_agenda_running_max_age_seconds{job_name="upload-fda"} 12',
+    );
+  });
+});

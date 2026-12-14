@@ -33,6 +33,7 @@ import {
   DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { config } from '../fdaConfig.js';
 import { FDAError, storageQuotaErrorFor } from '../fdaError.js';
 import { getBasicLogger } from './logger.js';
 import { MAX_KEYS_PER_REQUEST } from '../constants.js';
@@ -50,6 +51,10 @@ export function getS3Client(endpoint, user, password) {
         secretAccessKey: password,
       },
       forcePathStyle: true,
+      requestHandler: {
+        connectionTimeout: config.objstg?.connectionTimeoutMs,
+        socketTimeout: config.objstg?.socketTimeoutMs,
+      },
     });
   }
   return s3ClientInstance;
