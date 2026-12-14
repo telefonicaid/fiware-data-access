@@ -72,7 +72,10 @@ export async function releaseDBConnection(conn) {
       await configureConn(conn);
       connectionPool.push(conn);
     } catch (error) {
-      // If error close connection
+      logger.warn(
+        { err: error },
+        'Could not reset DuckDB connection, closing it',
+      );
       await closeConnection(conn);
     }
   } else {
