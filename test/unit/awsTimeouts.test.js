@@ -133,4 +133,29 @@ describe('object storage timeouts', () => {
       await close(slowServer, sockets);
     }
   });
+
+  test('a read that sends the headers and part of the body and then stops without closing fails', async () => {
+    const sockets = new Set();
+    const stalledServer = http.createServer((req, res) => {
+      res.writeHead(200, {
+        'Content-Type': 'application/octet-stream',
+        'Content-Length': '1024',
+      });
+      res.write('x'.repeat(100));
+    });
+    stalledServer.on('connection', (socket) => sockets.add(socket));
+    const endpoint = await listen(stalledServer);
+
+    try {
+      const s3Client = getS3Client(endpoint, 'user', 'pass');
+      const startedAt = Date.now();
+
+      await expect(
+        getObjectBuffer(s3Client, 'bucket', 'key.parquet'),
+      ).rejects.toMatchObject({ type: 'S3ServerError' });
+      expect(Date.now() - startedAt).toBeLessThan(10000);
+    } finally {
+      await close(stalledServer, sockets);
+    }
+  });
 });
