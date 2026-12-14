@@ -73,7 +73,7 @@ export function getBucketNameFromService(service) {
     throw new Error('service is required');
   }
 
-  return service.replace(/_/g, '-');
+  return service.replaceAll('_', '-');
 }
 
 export function buildFDAJobFilter(name, service, fdaId, servicePath) {

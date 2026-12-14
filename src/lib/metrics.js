@@ -56,8 +56,8 @@ function nowMs() {
 function escapeLabelValue(value) {
   return String(value)
     .replaceAll('\\', '\\\\')
-    .replaceAll('\n', '\\n')
-    .replaceAll('"', '\\"');
+    .replaceAll('\n', String.raw`\n`)
+    .replaceAll('"', String.raw`\"`);
 }
 
 function labelsKey(labels) {

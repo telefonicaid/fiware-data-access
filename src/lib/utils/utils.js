@@ -340,12 +340,12 @@ export function convertRefreshIntervalToMs(interval) {
   const normalized = interval.trim().toLowerCase();
 
   // Parse human-readable Agenda format: "number unit"
-  const match = normalized.match(
-    /^(\d+)\s*(second|minute|hour|day|week|month|year)s?$/,
+  const match = /^(\d+)\s*(second|minute|hour|day|week|month|year)s?$/.exec(
+    normalized,
   );
   if (match) {
     const [, quantity, unit] = match;
-    const num = parseInt(quantity, 10);
+    const num = Number.parseInt(quantity, 10);
     return num * (DURATION_UNITS_MS[unit] || 0);
   }
 
