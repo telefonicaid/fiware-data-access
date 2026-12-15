@@ -1003,7 +1003,7 @@ export async function createDA(
   }
 }
 
-export async function fetchFDA(
+export async function fetchFDA({
   fdaId,
   query,
   service,
@@ -1019,7 +1019,7 @@ export async function fetchFDA(
   validationMode = FDA_VALIDATION_MODE_STRICT,
   downloadOptions = {},
   lazy,
-) {
+}) {
   const downloadPolicy = normalizeDownloadPolicy(downloadOptions);
   const normalizedVisibility = normalizeVisibility(visibility);
   const normalizedServicePath = normalizeServicePath(servicePath);
@@ -1041,12 +1041,12 @@ export async function fetchFDA(
 
   const persistedSchema = buildPersistedSchema(sourceSchema);
 
-  await createFDAMongo(
+  await createFDAMongo({
     fdaId,
     query,
     service,
-    normalizedVisibility,
-    normalizedServicePath,
+    visibility: normalizedVisibility,
+    servicePath: normalizedServicePath,
     description,
     refreshPolicy,
     timeColumn,
@@ -1054,10 +1054,10 @@ export async function fetchFDA(
     cached,
     datasourceId,
     validationMode,
-    persistedSchema,
+    schema: persistedSchema,
     downloadPolicy,
-    lazyEnabled,
-  );
+    lazy: lazyEnabled,
+  });
 
   if (cached && validationMode === FDA_VALIDATION_MODE_STRICT) {
     await prepareCachedFDA({
@@ -4241,22 +4241,22 @@ export async function uploadFDA({
   const refreshPolicy = { type: 'none' };
   validateUploadOptions(timeColumn, objStgConf);
   validateScheduledOptions(refreshPolicy, objStgConf);
-  await createFDAMongo(
+  await createFDAMongo({
     fdaId,
-    null,
+    query: null,
     service,
-    normalizedVisibility,
-    normalizedServicePath,
+    visibility: normalizedVisibility,
+    servicePath: normalizedServicePath,
     description,
     refreshPolicy,
     timeColumn,
     objStgConf,
     cached,
-    null,
-    FDA_VALIDATION_MODE_STRICT,
-    null,
+    datasourceId: null,
+    validationMode: FDA_VALIDATION_MODE_STRICT,
+    schema: null,
     downloadPolicy,
-  );
+  });
 
   logger.debug({ fdaId }, 'FDA record created');
   const s3Client = getS3Client(

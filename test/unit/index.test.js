@@ -445,7 +445,7 @@ describe('index routes - validation and middleware branches', () => {
         validityPeriod: '7 days',
       })
       .expect(202);
-    expect(fdaMocks.fetchFDA.mock.calls[0][13]).toEqual({
+    expect(fdaMocks.fetchFDA.mock.calls[0][0].downloadOptions).toEqual({
       maxDownloads: 5,
       validityPeriod: '7 days',
       expirationDate: undefined,
@@ -481,27 +481,24 @@ describe('index routes - validation and middleware branches', () => {
       })
       .expect(202);
 
-    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith(
-      'fda_unchecked',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'unchecked mode',
-      { type: 'none' },
-      undefined,
-      {},
-      true,
-      true,
-      undefined,
-      'unchecked',
-      {
+    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith({
+      fdaId: 'fda_unchecked',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'unchecked mode',
+      refreshPolicy: { type: 'none' },
+      objStgConf: {},
+      defaultDataAccessEnabled: true,
+      cached: true,
+      validationMode: 'unchecked',
+      downloadOptions: {
         maxDownloads: undefined,
         expirationDate: undefined,
         validityPeriod: undefined,
       },
-      undefined,
-    );
+    });
   });
 
   test('forwards lazy in POST /:visibility/fdas and returns the idle status', async () => {
@@ -523,27 +520,27 @@ describe('index routes - validation and middleware branches', () => {
       .expect(202);
 
     expect(res.body).toEqual({ id: 'fda_lazy', status: 'idle' });
-    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith(
-      'fda_lazy',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      undefined,
-      { type: 'interval', params: { refreshInterval: '1 hour' } },
-      undefined,
-      {},
-      true,
-      true,
-      undefined,
-      'strict',
-      {
+    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith({
+      fdaId: 'fda_lazy',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      refreshPolicy: {
+        type: 'interval',
+        params: { refreshInterval: '1 hour' },
+      },
+      objStgConf: {},
+      defaultDataAccessEnabled: true,
+      cached: true,
+      validationMode: 'strict',
+      downloadOptions: {
         maxDownloads: undefined,
         expirationDate: undefined,
         validityPeriod: undefined,
       },
-      true,
-    );
+      lazy: true,
+    });
   });
 
   test('returns 400 when validationMode is invalid in POST /:visibility/fdas', async () => {
@@ -756,27 +753,24 @@ describe('index routes - validation and middleware branches', () => {
       .expect(200)
       .expect({ rows: [] });
 
-    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      { type: 'none' },
-      undefined,
-      {},
-      true,
-      true,
-      undefined,
-      'strict',
-      {
+    expect(fdaMocks.fetchFDA).toHaveBeenCalledWith({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: { type: 'none' },
+      objStgConf: {},
+      defaultDataAccessEnabled: true,
+      cached: true,
+      validationMode: 'strict',
+      downloadOptions: {
         maxDownloads: undefined,
         expirationDate: undefined,
         validityPeriod: undefined,
       },
-      undefined,
-    );
+    });
     expect(fdaMocks.putFDA).toHaveBeenCalledWith(
       'svc',
       'fda1',
