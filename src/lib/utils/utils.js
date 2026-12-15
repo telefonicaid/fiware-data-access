@@ -785,6 +785,15 @@ export function parseUploadedFile(buffer, mimetype, originalname) {
   return { csvContent, headers };
 }
 
+export function stripTrailingSemicolons(query) {
+  const trimmed = query.trimEnd();
+  let end = trimmed.length;
+  while (end > 0 && trimmed[end - 1] === ';') {
+    end -= 1;
+  }
+  return end === trimmed.length ? query : trimmed.slice(0, end);
+}
+
 export function normalizeVisibility(visibility) {
   if (!VALID_VISIBILITIES_SET.has(visibility)) {
     throw new FDAError(
