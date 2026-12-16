@@ -52,6 +52,7 @@ import usageRouter from './routes/usage.js';
 import { stopAccessTracker } from './lib/accessTracker.js';
 
 export const app = express();
+app.disable('x-powered-by');
 const PORT = config.port;
 const logger = getBasicLogger();
 

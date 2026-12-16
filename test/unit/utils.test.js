@@ -876,4 +876,21 @@ describe('utils', () => {
       });
     });
   });
+
+  describe('stripTrailingSemicolons', () => {
+    test.each([
+      ['SELECT 1;', 'SELECT 1'],
+      ['SELECT 1;;\n ', 'SELECT 1'],
+      ['SELECT 1; ;', 'SELECT 1; '],
+      ['SELECT 1 ;  ', 'SELECT 1 '],
+      ['SELECT 1  ', 'SELECT 1  '],
+      ['SELECT 1', 'SELECT 1'],
+      [';', ''],
+      ['', ''],
+    ])('%j becomes %j', async (query, expected) => {
+      const { stripTrailingSemicolons } = await loadUtilsModule();
+
+      expect(stripTrailingSemicolons(query)).toBe(expected);
+    });
+  });
 });

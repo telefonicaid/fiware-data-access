@@ -25,6 +25,7 @@
 import multer from 'multer';
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 
 import { config } from './fdaConfig.js';
 import { FDAError } from './fdaError.js';
@@ -43,7 +44,7 @@ const storage = multer.diskStorage({
     cb(null, UPLOAD_TMP_DIR);
   },
   filename: (req, file, cb) => {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9);
+    const uniqueSuffix = Date.now() + '-' + randomUUID();
     const ext = path.extname(file.originalname);
     cb(null, file.fieldname + '-' + uniqueSuffix + ext);
   },

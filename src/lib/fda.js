@@ -110,6 +110,7 @@ import {
   normalizeVisibility,
   toFDAApiResponse,
   processFetchSize,
+  stripTrailingSemicolons,
 } from './utils/utils.js';
 import { createSqlDump, unsupportedSqlOutputError } from './utils/sqlDump.js';
 import {
@@ -862,12 +863,12 @@ async function validateDAQueryForFDA(
 }
 
 function buildFreshQueryFromFDA(fda) {
-  return removeTrailingSemicolon(fda.query?.trim() || '');
+  return stripTrailingSemicolons(fda.query?.trim() || '');
 }
 
 function buildFreshDAQuery(fdaQuery, daQuery) {
-  const cleanFdaQuery = removeTrailingSemicolon(fdaQuery?.trim() || '');
-  const cleanDaQuery = removeTrailingSemicolon(daQuery?.trim() || '');
+  const cleanFdaQuery = stripTrailingSemicolons(fdaQuery?.trim() || '');
+  const cleanDaQuery = stripTrailingSemicolons(daQuery?.trim() || '');
 
   if (!cleanDaQuery || /^from\b/i.test(cleanDaQuery)) {
     throw new FDAError(
@@ -938,10 +939,6 @@ function replaceNamedParamsWithPositional(query, params) {
   });
 
   return { text, values };
-}
-
-function removeTrailingSemicolon(query) {
-  return query.replace(/;+\s*$/, '');
 }
 
 export async function createDA(
@@ -3618,7 +3615,7 @@ async function createParquet(
 }
 
 function buildZeroRowQuery(query) {
-  const normalizedQuery = query.trim().replace(/;+\s*$/, '');
+  const normalizedQuery = stripTrailingSemicolons(query.trim());
 
   // Schema-only bootstrap keeps creation validation synchronous without row materialization.
   return `SELECT * FROM (${normalizedQuery}) AS fda_one_row LIMIT 0`;
