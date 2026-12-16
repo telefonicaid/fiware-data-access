@@ -275,23 +275,23 @@ router.post('/:visibility/fdas', async (req, res) => {
   const finalRefreshPolicy = refreshPolicy ?? { type: 'none' };
   const finalObjStgConf = objStgConf ?? {};
 
-  const { status } = await fetchFDA(
-    id,
+  const { status } = await fetchFDA({
+    fdaId: id,
     query,
     service,
     visibility,
     servicePath,
     description,
-    finalRefreshPolicy,
+    refreshPolicy: finalRefreshPolicy,
     timeColumn,
-    finalObjStgConf,
+    objStgConf: finalObjStgConf,
     defaultDataAccessEnabled,
-    cachedEnabled,
+    cached: cachedEnabled,
     datasourceId,
-    resolvedValidationMode,
-    { maxDownloads, expirationDate, validityPeriod },
-    lazyEnabled,
-  );
+    validationMode: resolvedValidationMode,
+    downloadOptions: { maxDownloads, expirationDate, validityPeriod },
+    lazy: lazyEnabled,
+  });
 
   return res.status(202).json({
     id,

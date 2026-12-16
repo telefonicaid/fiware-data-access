@@ -297,8 +297,16 @@ describe('mongo utils', () => {
     collectionMock.insertOne.mockRejectedValueOnce(new Error('insert fail'));
 
     await expect(
-      createFDAMongo('fdaA', 'SELECT 1', 'svc', 'public', '/sp', 'desc', {
-        type: 'none',
+      createFDAMongo({
+        fdaId: 'fdaA',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/sp',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toMatchObject({
       status: 500,
@@ -309,18 +317,16 @@ describe('mongo utils', () => {
   test('createFDAMongo marks only-fresh FDAs as completed immediately', async () => {
     const { createFDAMongo, collectionMock } = await loadMongoModule();
 
-    await createFDAMongo(
-      'fdaA',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/sp',
-      'desc',
-      { type: 'none' },
-      undefined,
-      undefined,
-      false,
-    );
+    await createFDAMongo({
+      fdaId: 'fdaA',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/sp',
+      description: 'desc',
+      refreshPolicy: { type: 'none' },
+      cached: false,
+    });
 
     expect(collectionMock.insertOne).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -337,22 +343,23 @@ describe('mongo utils', () => {
   test('createFDAMongo stores validationMode and schema metadata when provided', async () => {
     const { createFDAMongo, collectionMock } = await loadMongoModule();
 
-    await createFDAMongo(
-      'fdaA',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/sp',
-      'desc',
-      { type: 'none' },
-      undefined,
-      undefined,
-      true,
-      'default',
-      'strict',
-      [{ name: 'id', type: 'INTEGER' }],
-      { maxDownloads: 5, expirationDate: new Date('2027-01-01T00:00:00Z') },
-    );
+    await createFDAMongo({
+      fdaId: 'fdaA',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/sp',
+      description: 'desc',
+      refreshPolicy: { type: 'none' },
+      cached: true,
+      datasourceId: 'default',
+      validationMode: 'strict',
+      schema: [{ name: 'id', type: 'INTEGER' }],
+      downloadPolicy: {
+        maxDownloads: 5,
+        expirationDate: new Date('2027-01-01T00:00:00Z'),
+      },
+    });
 
     expect(collectionMock.insertOne).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -370,8 +377,16 @@ describe('mongo utils', () => {
   test('createFDAMongo stores datasourceId when it is the default datasource', async () => {
     const { createFDAMongo, collectionMock } = await loadMongoModule();
 
-    await createFDAMongo('fdaA', 'SELECT 1', 'svc', 'public', '/sp', 'desc', {
-      type: 'none',
+    await createFDAMongo({
+      fdaId: 'fdaA',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/sp',
+      description: 'desc',
+      refreshPolicy: {
+        type: 'none',
+      },
     });
 
     expect(collectionMock.insertOne).toHaveBeenCalledWith(

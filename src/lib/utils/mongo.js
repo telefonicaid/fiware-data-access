@@ -550,7 +550,7 @@ export async function disconnectClient() {
   logger.debug('MongoDB connection closed');
 }
 
-export async function createFDAMongo(
+export async function createFDAMongo({
   fdaId,
   query,
   service,
@@ -566,7 +566,7 @@ export async function createFDAMongo(
   schema = null,
   downloadPolicy = null,
   lazy = false,
-) {
+}) {
   logger.debug({ fdaId, description }, '[DEBUG]: createFDA');
   const fdasCollection = await getCollection();
   const initialStatus = resolveInitialStatus(cached, lazy);

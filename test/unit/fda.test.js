@@ -489,22 +489,21 @@ describe('FDA download restrictions', () => {
 
   test('creation rejects an invalid policy before provisioning data', async () => {
     await expect(
-      fetchFDA(
-        'limited',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        '',
-        {},
-        undefined,
-        {},
-        true,
-        true,
-        'default',
-        'strict',
-        { maxDownloads: 0 },
-      ),
+      fetchFDA({
+        fdaId: 'limited',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: '',
+        refreshPolicy: {},
+        objStgConf: {},
+        defaultDataAccessEnabled: true,
+        cached: true,
+        datasourceId: 'default',
+        validationMode: 'strict',
+        downloadOptions: { maxDownloads: 0 },
+      }),
     ).rejects.toMatchObject({ status: 400, type: 'InvalidDownloadPolicy' });
     expect(mongoMocks.createFDAMongo).not.toHaveBeenCalled();
   });
@@ -1685,36 +1684,34 @@ describe('fetchFDA', () => {
   });
 
   test('creates one-row parquet synchronously and schedules immediate fetch', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
-    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      { type: 'none' },
-      'timeinstant',
-      undefined,
-      true,
-      'default',
-      'strict',
-      null,
-      undefined,
-      false,
-    );
+    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: { type: 'none' },
+      timeColumn: 'timeinstant',
+      cached: true,
+      datasourceId: 'default',
+      validationMode: 'strict',
+      schema: null,
+      lazy: false,
+    });
     expect(pgMocks.uploadTable).toHaveBeenCalledWith(
       {},
       'svc',
@@ -1776,18 +1773,16 @@ describe('fetchFDA', () => {
       fields: [],
     });
 
-    await fetchFDA(
-      'fda1',
-      '  SELECT id FROM users;;;  ',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      { type: 'none' },
-      undefined,
-      undefined,
-      false,
-    );
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: '  SELECT id FROM users;;;  ',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: { type: 'none' },
+      defaultDataAccessEnabled: false,
+    });
 
     expect(pgMocks.uploadTable).toHaveBeenCalledWith(
       {},
@@ -1807,23 +1802,22 @@ describe('fetchFDA', () => {
   });
 
   test('validationMode set to unchecked skips strict bootstrap path and default DA creation', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-      true,
-      'default',
-      'unchecked',
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+      cached: true,
+      datasourceId: 'default',
+      validationMode: 'unchecked',
+    });
 
     expect(pgMocks.uploadTable).not.toHaveBeenCalled();
     expect(dbMocks.toParquet).not.toHaveBeenCalled();
@@ -1881,20 +1875,19 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT age, timeinstant, name FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT age, timeinstant, name FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+    });
 
     expect(dbMocks.copyQueryToParquet).toHaveBeenCalledWith(
       {},
@@ -1947,20 +1940,19 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+    });
 
     expect(describeRun).toHaveBeenCalledWith(
       "DESCRIBE SELECT * FROM read_parquet('s3://svc/servicepath/fda1.parquet')",
@@ -1996,20 +1988,18 @@ describe('fetchFDA', () => {
     });
 
     await expect(
-      fetchFDA(
-        'fda_mongo_1',
-        { status: 'ok' },
-        'svc',
-        'public',
-        '/servicepath',
-        'mongo fda',
-        { type: 'none' },
-        undefined,
-        undefined,
-        false,
-        false,
-        'mongo-ds',
-      ),
+      fetchFDA({
+        fdaId: 'fda_mongo_1',
+        query: { status: 'ok' },
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'mongo fda',
+        refreshPolicy: { type: 'none' },
+        defaultDataAccessEnabled: false,
+        cached: false,
+        datasourceId: 'mongo-ds',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidMongoFDAContract',
@@ -2027,21 +2017,19 @@ describe('fetchFDA', () => {
     });
 
     await expect(
-      fetchFDA(
-        'fda_mongo_2',
-        { status: 'ok' },
-        'svc',
-        'public',
-        '/servicepath',
-        'mongo fda',
-        { type: 'none' },
-        undefined,
-        undefined,
-        false,
-        false,
-        'mongo-ds',
-        'events',
-      ),
+      fetchFDA({
+        fdaId: 'fda_mongo_2',
+        query: { status: 'ok' },
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'mongo fda',
+        refreshPolicy: { type: 'none' },
+        defaultDataAccessEnabled: false,
+        cached: false,
+        datasourceId: 'mongo-ds',
+        validationMode: 'events',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidMongoFDAContract',
@@ -2059,21 +2047,19 @@ describe('fetchFDA', () => {
     });
 
     await expect(
-      fetchFDA(
-        'fda_mongo_3',
-        'status = ok',
-        'svc',
-        'public',
-        '/servicepath',
-        'mongo fda',
-        { type: 'none' },
-        undefined,
-        undefined,
-        false,
-        false,
-        'mongo-ds',
-        'events',
-      ),
+      fetchFDA({
+        fdaId: 'fda_mongo_3',
+        query: 'status = ok',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'mongo fda',
+        refreshPolicy: { type: 'none' },
+        defaultDataAccessEnabled: false,
+        cached: false,
+        datasourceId: 'mongo-ds',
+        validationMode: 'events',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidMongoFDAContract',
@@ -2090,39 +2076,34 @@ describe('fetchFDA', () => {
       },
     });
 
-    await fetchFDA(
-      'fda_mongo_4',
-      { collection: 'events', filter: { status: 'ok' } },
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo fda',
-      { type: 'none' },
-      undefined,
-      undefined,
-      true,
-      false,
-      'mongo-ds',
-      'unchecked',
-    );
+    await fetchFDA({
+      fdaId: 'fda_mongo_4',
+      query: { collection: 'events', filter: { status: 'ok' } },
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo fda',
+      refreshPolicy: { type: 'none' },
+      defaultDataAccessEnabled: true,
+      cached: false,
+      datasourceId: 'mongo-ds',
+      validationMode: 'unchecked',
+    });
 
-    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith(
-      'fda_mongo_4',
-      { collection: 'events', filter: { status: 'ok' } },
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo fda',
-      { type: 'none' },
-      undefined,
-      undefined,
-      false,
-      'mongo-ds',
-      'unchecked',
-      null,
-      undefined,
-      false,
-    );
+    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith({
+      fdaId: 'fda_mongo_4',
+      query: { collection: 'events', filter: { status: 'ok' } },
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo fda',
+      refreshPolicy: { type: 'none' },
+      cached: false,
+      datasourceId: 'mongo-ds',
+      validationMode: 'unchecked',
+      schema: null,
+      lazy: false,
+    });
     expect(mongoMocks.validateMongoQuery).not.toHaveBeenCalled();
   });
 
@@ -2137,20 +2118,18 @@ describe('fetchFDA', () => {
     });
     mongoMocks.validateMongoQuery.mockResolvedValueOnce(undefined);
 
-    await fetchFDA(
-      'fda_mongo_fresh_strict',
-      { collection: 'events', filter: { status: 'ok' } },
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo fresh fda',
-      { type: 'none' },
-      undefined,
-      undefined,
-      true,
-      false,
-      'mongo-ds',
-    );
+    await fetchFDA({
+      fdaId: 'fda_mongo_fresh_strict',
+      query: { collection: 'events', filter: { status: 'ok' } },
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo fresh fda',
+      refreshPolicy: { type: 'none' },
+      defaultDataAccessEnabled: true,
+      cached: false,
+      datasourceId: 'mongo-ds',
+    });
 
     expect(mongoMocks.validateMongoQuery).toHaveBeenCalledWith(
       {
@@ -2176,20 +2155,18 @@ describe('fetchFDA', () => {
     );
 
     await expect(
-      fetchFDA(
-        'fda_mongo_fresh_invalid',
-        { collection: 'missing', filter: {} },
-        'svc',
-        'public',
-        '/servicepath',
-        'mongo fresh fda',
-        { type: 'none' },
-        undefined,
-        undefined,
-        true,
-        false,
-        'mongo-ds',
-      ),
+      fetchFDA({
+        fdaId: 'fda_mongo_fresh_invalid',
+        query: { collection: 'missing', filter: {} },
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'mongo fresh fda',
+        refreshPolicy: { type: 'none' },
+        defaultDataAccessEnabled: true,
+        cached: false,
+        datasourceId: 'mongo-ds',
+      }),
     ).rejects.toMatchObject({ status: 500, type: 'MongoDBServerError' });
 
     expect(mongoMocks.createFDAMongo).not.toHaveBeenCalled();
@@ -2214,20 +2191,19 @@ describe('fetchFDA', () => {
       .mockResolvedValueOnce(mongoDatasource);
     mongoMocks.validateMongoQuery.mockResolvedValueOnce(undefined);
 
-    await fetchFDA(
-      'fda_mongo_strict',
-      mongoQuery,
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo strict fda',
-      { type: 'none' },
-      'observedAt',
-      undefined,
-      true,
-      true,
-      'mongo-ds',
-    );
+    await fetchFDA({
+      fdaId: 'fda_mongo_strict',
+      query: mongoQuery,
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo strict fda',
+      refreshPolicy: { type: 'none' },
+      timeColumn: 'observedAt',
+      defaultDataAccessEnabled: true,
+      cached: true,
+      datasourceId: 'mongo-ds',
+    });
 
     expect(mongoMocks.validateMongoQuery).toHaveBeenCalledWith(
       { uri: 'mongodb://mongo:27017', database: 'svc' },
@@ -2235,26 +2211,24 @@ describe('fetchFDA', () => {
     );
     expect(mongoMocks.createMongoCursorReader).not.toHaveBeenCalled();
 
-    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith(
-      'fda_mongo_strict',
-      mongoQuery,
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo strict fda',
-      { type: 'none' },
-      'observedAt',
-      undefined,
-      true,
-      'mongo-ds',
-      'strict',
-      [
+    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith({
+      fdaId: 'fda_mongo_strict',
+      query: mongoQuery,
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo strict fda',
+      refreshPolicy: { type: 'none' },
+      timeColumn: 'observedAt',
+      cached: true,
+      datasourceId: 'mongo-ds',
+      validationMode: 'strict',
+      schema: [
         { name: 'label', type: null },
         { name: 'observedAt', type: null },
       ],
-      undefined,
-      false,
-    );
+      lazy: false,
+    });
 
     // The bootstrap snapshot is written as a pure, zero-row DuckDB query
     expect(dbMocks.copyQueryToParquet).toHaveBeenCalledWith(
@@ -2283,26 +2257,24 @@ describe('fetchFDA', () => {
       .mockResolvedValueOnce(mongoDatasource);
     mongoMocks.validateMongoQuery.mockResolvedValueOnce(undefined);
 
-    await fetchFDA(
-      'fda_mongo_agg',
-      {
+    await fetchFDA({
+      fdaId: 'fda_mongo_agg',
+      query: {
         collection: 'events',
         aggregation: [
           { $match: { site: 'lab' } },
           { $group: { _id: '$status', total: { $sum: 1 } } },
         ],
       },
-      'svc',
-      'public',
-      '/servicepath',
-      'mongo strict aggregation fda',
-      { type: 'none' },
-      undefined,
-      undefined,
-      false,
-      true,
-      'mongo-ds',
-    );
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'mongo strict aggregation fda',
+      refreshPolicy: { type: 'none' },
+      defaultDataAccessEnabled: false,
+      cached: true,
+      datasourceId: 'mongo-ds',
+    });
 
     expect(dbMocks.copyQueryToParquet).toHaveBeenCalledWith(
       {},
@@ -2326,20 +2298,18 @@ describe('fetchFDA', () => {
     mongoMocks.retrieveDatasource.mockResolvedValueOnce(mongoDatasource);
 
     await expect(
-      fetchFDA(
-        'fda_mongo_undeclared',
-        { collection: 'events', filter: {} },
-        'svc',
-        'public',
-        '/servicepath',
-        'mongo undeclared columns fda',
-        { type: 'none' },
-        undefined,
-        undefined,
-        false,
-        true,
-        'mongo-ds',
-      ),
+      fetchFDA({
+        fdaId: 'fda_mongo_undeclared',
+        query: { collection: 'events', filter: {} },
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'mongo undeclared columns fda',
+        refreshPolicy: { type: 'none' },
+        defaultDataAccessEnabled: false,
+        cached: true,
+        datasourceId: 'mongo-ds',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidMongoFDAContract',
@@ -2367,20 +2337,18 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      undefined,
-      undefined,
-      true,
-    );
+      defaultDataAccessEnabled: true,
+    });
 
     expect(mongoMocks.storeDA).toHaveBeenCalledWith(
       'svc',
@@ -2420,20 +2388,19 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+    });
 
     expect(mongoMocks.storeDA).toHaveBeenCalledWith(
       'svc',
@@ -2476,20 +2443,19 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'observed_at',
-      undefined,
-      true,
-    );
+      timeColumn: 'observed_at',
+      defaultDataAccessEnabled: true,
+    });
 
     expect(mongoMocks.storeDA).toHaveBeenCalledWith(
       'svc',
@@ -2527,20 +2493,19 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+    });
 
     expect(mongoMocks.storeDA).toHaveBeenCalledWith(
       'svc',
@@ -2581,20 +2546,18 @@ describe('fetchFDA', () => {
     });
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      undefined,
-      undefined,
-      true,
-    );
+      defaultDataAccessEnabled: true,
+    });
 
     expect(mongoMocks.storeDA).toHaveBeenCalledWith(
       'svc',
@@ -2616,40 +2579,38 @@ describe('fetchFDA', () => {
   });
 
   test('does not create default DA when disabled', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      false,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: false,
+    });
 
     expect(mongoMocks.storeDA).not.toHaveBeenCalled();
   });
 
   test('does not create parquet snippet or default DA when FDA is only-fresh', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT id FROM users;',
-      'svc',
-      'public',
-      '/servicepath',
-      'test FDA',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT id FROM users;',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'test FDA',
+      refreshPolicy: {
         type: 'none',
       },
-      'timeinstant',
-      undefined,
-      true,
-      false,
-    );
+      timeColumn: 'timeinstant',
+      defaultDataAccessEnabled: true,
+      cached: false,
+    });
 
     expect(pgMocks.uploadTable).not.toHaveBeenCalled();
     expect(dbMocks.toParquet).not.toHaveBeenCalled();
@@ -2824,20 +2785,19 @@ describe('fetchFDA', () => {
     mongoMocks.retrieveDA.mockResolvedValue(null);
 
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT id FROM users;',
-        'svc',
-        'public',
-        '/servicepath',
-        'test FDA',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT id FROM users;',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'test FDA',
+        refreshPolicy: {
           type: 'none',
         },
-        'timeinstant',
-        undefined,
-        true,
-      ),
+        timeColumn: 'timeinstant',
+        defaultDataAccessEnabled: true,
+      }),
     ).rejects.toMatchObject({
       status: 500,
       type: 'DefaultDataAccessCreationError',
@@ -2862,19 +2822,19 @@ describe('fetchFDA', () => {
   });
 
   test('schedules periodic refresh for interval policy', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'interval',
         params: { refreshInterval: '10 minutes' },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
     expect(agenda.create).toHaveBeenCalledWith('refresh-fda-recurring', {
       datasourceId: 'default',
@@ -2910,20 +2870,20 @@ describe('fetchFDA', () => {
     dbMocks.refreshIntervalPartitionCheck.mockReturnValue(false);
 
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicePath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicePath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'interval',
           params: { refreshInterval: '2 days' },
         },
-        'timeinstant',
-        { partition: 'day' },
-      ),
+        timeColumn: 'timeinstant',
+        objStgConf: { partition: 'day' },
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -2938,8 +2898,16 @@ describe('fetchFDA', () => {
     pgMocks.uploadTable.mockRejectedValue(uploadError);
 
     await expect(
-      fetchFDA('fda1', 'SELECT 1', 'svc', 'public', '/servicepath', 'desc', {
-        type: 'none',
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toBe(uploadError);
 
@@ -2962,14 +2930,14 @@ describe('fetchFDA', () => {
   });
 
   test('fetchFDA with interval policy and windowSize schedules clean-partition job', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'interval',
         params: {
           refreshInterval: '1 hour',
@@ -2977,11 +2945,11 @@ describe('fetchFDA', () => {
           windowSize: 'week',
         },
       },
-      'timeinstant',
-      { partition: 'week' },
-      false,
-      true,
-    );
+      timeColumn: 'timeinstant',
+      objStgConf: { partition: 'week' },
+      defaultDataAccessEnabled: false,
+      cached: true,
+    });
 
     const cleanCreateCalls = agenda.create.mock.calls.filter(
       ([name]) => name === 'clean-partition-recurring',
@@ -3018,14 +2986,14 @@ describe('fetchFDA', () => {
   });
 
   test('fetchFDA with window refresh policy schedules cleanup', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -3033,11 +3001,11 @@ describe('fetchFDA', () => {
           windowSize: 'day',
         },
       },
-      'timeinstant',
-      {
+      timeColumn: 'timeinstant',
+      objStgConf: {
         partition: 'day',
       },
-    );
+    });
 
     expect(agenda.create).toHaveBeenCalledWith(
       'refresh-fda-recurring',
@@ -3072,14 +3040,14 @@ describe('fetchFDA', () => {
     const fixedDate = new Date('2026-07-21T00:00:00.000Z');
     jest.useFakeTimers({ now: fixedDate });
 
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -3088,11 +3056,11 @@ describe('fetchFDA', () => {
           windowSize: 'month',
         },
       },
-      'timeinstant',
-      {
+      timeColumn: 'timeinstant',
+      objStgConf: {
         partition: 'day',
       },
-    );
+    });
 
     expect(agenda.create).toHaveBeenNthCalledWith(
       2, // second call (first: refresh-fda-recurring, second: consistency)
@@ -3144,22 +3112,22 @@ describe('fetchFDA', () => {
 
   test('fetchFDA rejects consistency refresh interval for non-window policies', async () => {
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'interval',
           params: {
             refreshInterval: '0 0 * * *',
             consistencyRefreshInterval: '1 month',
           },
         },
-        'timeinstant',
-      ),
+        timeColumn: 'timeinstant',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -3175,14 +3143,14 @@ describe('fetchFDA', () => {
 
   test('fetchFDA rejects when consistencyRefreshInterval is not greater than refreshInterval', async () => {
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: {
             refreshInterval: '1 day',
@@ -3191,11 +3159,11 @@ describe('fetchFDA', () => {
             windowSize: 'day',
           },
         },
-        'timeinstant',
-        {
+        timeColumn: 'timeinstant',
+        objStgConf: {
           partition: 'day',
         },
-      ),
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -3204,14 +3172,14 @@ describe('fetchFDA', () => {
   });
 
   test('fetchFDA accepts when consistencyRefreshInterval is greater than refreshInterval', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '1 day',
@@ -3220,11 +3188,11 @@ describe('fetchFDA', () => {
           windowSize: 'day',
         },
       },
-      'timeinstant',
-      {
+      timeColumn: 'timeinstant',
+      objStgConf: {
         partition: 'day',
       },
-    );
+    });
 
     expect(agenda.create).toHaveBeenCalledWith(
       'consistency-refresh-fda-recurring',
@@ -3237,14 +3205,14 @@ describe('fetchFDA', () => {
   });
 
   test('fetchFDA with window refresh policy does not schedule consistency refresh when not provided', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -3252,11 +3220,11 @@ describe('fetchFDA', () => {
           windowSize: 'day',
         },
       },
-      'timeinstant',
-      {
+      timeColumn: 'timeinstant',
+      objStgConf: {
         partition: 'day',
       },
-    );
+    });
 
     expect(agenda.create).not.toHaveBeenCalledWith(
       'consistency-refresh-fda-recurring',
@@ -3266,8 +3234,15 @@ describe('fetchFDA', () => {
 
   test('fetchFDA throws when servicePath is missing', async () => {
     await expect(
-      fetchFDA('fda1', 'SELECT 1', 'svc', 'public', undefined, 'desc', {
-        type: 'none',
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toMatchObject({
       status: 400,
@@ -3277,8 +3252,15 @@ describe('fetchFDA', () => {
 
   test('fetchFDA throws when servicePath is missing', async () => {
     await expect(
-      fetchFDA('fda1', 'SELECT 1', 'svc', 'public', undefined, 'desc', {
-        type: 'none',
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toMatchObject({
       status: 400,
@@ -3288,8 +3270,16 @@ describe('fetchFDA', () => {
 
   test('fetchFDA throws InvalidServicePath for invalid servicePath format', async () => {
     await expect(
-      fetchFDA('fda1', 'SELECT 1', 'svc', 'public', '/', 'desc', {
-        type: 'none',
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toMatchObject({
       status: 400,
@@ -3354,7 +3344,7 @@ describe('uploadFDA', () => {
       maxDownloads: 5,
       validityPeriod: '7 days',
     });
-    const policy = mongoMocks.createFDAMongo.mock.calls[0][13];
+    const policy = mongoMocks.createFDAMongo.mock.calls[0][0].downloadPolicy;
     expect(policy.maxDownloads).toBe(5);
     expect(policy.expirationDate).toBeInstanceOf(Date);
     expect(policy.expirationDate.getTime()).toBeGreaterThanOrEqual(
@@ -3390,22 +3380,21 @@ describe('uploadFDA', () => {
     });
 
     expect(response).toEqual({ id: 'fda-upload', status: 'pending' });
-    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith(
-      'fda-upload',
-      null,
-      'svc',
-      'public',
-      '/servicepath',
-      'upload test',
-      { type: 'none' },
-      'event_date',
-      { partition: 'day' },
-      true,
-      null,
-      'strict',
-      null,
-      undefined,
-    );
+    expect(mongoMocks.createFDAMongo).toHaveBeenCalledWith({
+      fdaId: 'fda-upload',
+      query: null,
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'upload test',
+      refreshPolicy: { type: 'none' },
+      timeColumn: 'event_date',
+      objStgConf: { partition: 'day' },
+      cached: true,
+      datasourceId: null,
+      validationMode: 'strict',
+      schema: null,
+    });
     expect(agenda.now).toHaveBeenCalledWith(
       'upload-fda',
       expect.objectContaining({
@@ -6534,19 +6523,19 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA with interval refresh policy schedules periodic job', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'interval',
         params: { refreshInterval: '0 0 * * *' },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
     expect(agenda.create).toHaveBeenCalledWith(
       'refresh-fda-recurring',
@@ -6572,19 +6561,19 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA with window refresh policy schedules periodic job', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: { refreshInterval: '0 0 * * *', fetchSize: 'week' },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
     const refreshJob = agenda.create.mock.results[0].value;
     expect(refreshJob.unique).toHaveBeenCalledWith({
@@ -6600,22 +6589,22 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA with compound fetchSize in window refresh policy schedules job', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
           fetchSize: '2 weeks',
         },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
     const refreshJob = agenda.create.mock.results[0].value;
     expect(refreshJob.unique).toHaveBeenCalledWith({
@@ -6631,14 +6620,14 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA with compound windowSize in window refresh policy schedules job', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -6646,11 +6635,11 @@ describe('fetchFDA with refresh policies', () => {
           windowSize: '3 months',
         },
       },
-      'timeinstant',
-      {
+      timeColumn: 'timeinstant',
+      objStgConf: {
         partition: 'day',
       },
-    );
+    });
 
     const refreshJob = agenda.create.mock.results[0].value;
     expect(refreshJob.unique).toHaveBeenCalledWith({
@@ -6666,33 +6655,33 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA keeps independent refresh jobs when creating multiple FDAs', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc 1',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc 1',
+      refreshPolicy: {
         type: 'interval',
         params: { refreshInterval: '0 0 * * *' },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
-    await fetchFDA(
-      'fda2',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc 2',
-      {
+    await fetchFDA({
+      fdaId: 'fda2',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc 2',
+      refreshPolicy: {
         type: 'interval',
         params: { refreshInterval: '0 0 * * *' },
       },
-      'timeinstant',
-    );
+      timeColumn: 'timeinstant',
+    });
 
     const refreshCreateCalls = agenda.create.mock.calls.filter(
       ([name]) => name === 'refresh-fda-recurring',
@@ -6728,14 +6717,14 @@ describe('fetchFDA with refresh policies', () => {
   });
 
   test('fetchFDA keeps independent clean-partition jobs when creating multiple FDAs with window policy', async () => {
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc 1',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc 1',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -6743,18 +6732,18 @@ describe('fetchFDA with refresh policies', () => {
           windowSize: 'day',
         },
       },
-      'timeinstant',
-      { partition: 'day' },
-    );
+      timeColumn: 'timeinstant',
+      objStgConf: { partition: 'day' },
+    });
 
-    await fetchFDA(
-      'fda2',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc 2',
-      {
+    await fetchFDA({
+      fdaId: 'fda2',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc 2',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '0 0 * * *',
@@ -6762,9 +6751,9 @@ describe('fetchFDA with refresh policies', () => {
           windowSize: 'day',
         },
       },
-      'timeinstant',
-      { partition: 'day' },
-    );
+      timeColumn: 'timeinstant',
+      objStgConf: { partition: 'day' },
+    });
 
     const cleanCreateCalls = agenda.create.mock.calls.filter(
       ([name]) => name === 'clean-partition-recurring',
@@ -6794,14 +6783,14 @@ describe('fetchFDA with refresh policies', () => {
     dbMocks.refreshIntervalPartitionCheck.mockReturnValue(true);
 
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: {
             refreshInterval: '0 0 * * *', // Once a day
@@ -6809,11 +6798,11 @@ describe('fetchFDA with refresh policies', () => {
             windowSize: 'week',
           },
         },
-        'timeinstant',
-        {
+        timeColumn: 'timeinstant',
+        objStgConf: {
           partition: 'day',
         },
-      ),
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -6828,20 +6817,20 @@ describe('fetchFDA with refresh policies', () => {
     dbMocks.refreshIntervalPartitionCheck.mockReturnValue(true);
 
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: { refreshInterval: '1 day', fetchSize: '3 weeks' },
         },
-        'timeinstant',
-        { partition: 'month' },
-      ),
+        timeColumn: 'timeinstant',
+        objStgConf: { partition: 'month' },
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -6864,20 +6853,20 @@ describe('fetchFDA with refresh policies', () => {
       const partition = fetchSize.split(' ').pop().replace(/s$/, '');
 
       await expect(
-        fetchFDA(
-          'fda1',
-          'SELECT 1',
-          'svc',
-          'public',
-          '/servicepath',
-          'desc',
-          {
+        fetchFDA({
+          fdaId: 'fda1',
+          query: 'SELECT 1',
+          service: 'svc',
+          visibility: 'public',
+          servicePath: '/servicepath',
+          description: 'desc',
+          refreshPolicy: {
             type: 'window',
             params: { refreshInterval: '1 day', fetchSize, windowSize },
           },
-          'timeinstant',
-          { partition },
-        ),
+          timeColumn: 'timeinstant',
+          objStgConf: { partition },
+        }),
       ).rejects.toMatchObject({
         status: 400,
         type: 'InvalidParam',
@@ -6900,20 +6889,20 @@ describe('fetchFDA with refresh policies', () => {
       dbMocks.refreshIntervalPartitionCheck.mockReturnValue(true);
       const partition = fetchSize.split(' ').pop().replace(/s$/, '');
 
-      await fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      await fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: { refreshInterval: '1 day', fetchSize, windowSize },
         },
-        'timeinstant',
-        { partition },
-      );
+        timeColumn: 'timeinstant',
+        objStgConf: { partition },
+      });
 
       expect(agenda.create).toHaveBeenCalledWith(
         'refresh-fda-recurring',
@@ -6925,20 +6914,20 @@ describe('fetchFDA with refresh policies', () => {
   test('fetchFDA does not store the query in the recurring job', async () => {
     dbMocks.refreshIntervalPartitionCheck.mockReturnValue(true);
 
-    await fetchFDA(
-      'fda1',
-      'SELECT 1',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda1',
+      query: 'SELECT 1',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: { refreshInterval: '1 day', fetchSize: '3 months' },
       },
-      'timeinstant',
-      { partition: 'month' },
-    );
+      timeColumn: 'timeinstant',
+      objStgConf: { partition: 'month' },
+    });
 
     const refreshJob = agenda.create.mock.results.find(
       ({ value }) => value.name === 'refresh-fda-recurring',
@@ -6948,19 +6937,19 @@ describe('fetchFDA with refresh policies', () => {
 
   test('fetchFDA rejects invalid refresh policy types', async () => {
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'invalid-type',
           params: { refreshInterval: '1 hour' },
         },
-        'timeinstant',
-      ),
+        timeColumn: 'timeinstant',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -6972,8 +6961,15 @@ describe('fetchFDA with refresh policies', () => {
 
   test('fetchFDA throws when servicePath is missing', async () => {
     await expect(
-      fetchFDA('fda1', 'SELECT 1', 'svc', 'public', undefined, 'desc', {
-        type: 'none',
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        description: 'desc',
+        refreshPolicy: {
+          type: 'none',
+        },
       }),
     ).rejects.toMatchObject({
       status: 400,
@@ -6983,24 +6979,23 @@ describe('fetchFDA with refresh policies', () => {
 
   test('fetchFDA throws when refresh policy window and no timecolumn', async () => {
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT id, name FROM users',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT id, name FROM users',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: { refreshInterval: '0 0 * * *', fetchSize: 'week' },
         },
-        undefined,
-        {},
-        true,
-        true,
-        'default',
-        'strict',
-      ),
+        objStgConf: {},
+        defaultDataAccessEnabled: true,
+        cached: true,
+        datasourceId: 'default',
+        validationMode: 'strict',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -7009,14 +7004,14 @@ describe('fetchFDA with refresh policies', () => {
 
   test('fetchFDA rejects invalid refresh policy params', async () => {
     await expect(
-      fetchFDA(
-        'fda1',
-        'SELECT 1',
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+      fetchFDA({
+        fdaId: 'fda1',
+        query: 'SELECT 1',
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: {
             refreshInterval: '1 hour',
@@ -7024,11 +7019,11 @@ describe('fetchFDA with refresh policies', () => {
             windowSize: 'fakeWindowSize',
           },
         },
-        'timeinstant',
-        {
+        timeColumn: 'timeinstant',
+        objStgConf: {
           partition: 'day',
         },
-      ),
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidParam',
@@ -7077,14 +7072,14 @@ describe('fetchFDA with Mongo window refresh policies', () => {
     const fixedDate = new Date('2026-07-21T00:00:00.000Z');
     jest.useFakeTimers({ now: fixedDate });
 
-    await fetchFDA(
-      'fda_mongo_window',
-      { collection: 'events', filter: { status: 'ok' } },
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda_mongo_window',
+      query: { collection: 'events', filter: { status: 'ok' } },
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '1 day',
@@ -7092,13 +7087,13 @@ describe('fetchFDA with Mongo window refresh policies', () => {
           windowSize: 'week',
         },
       },
-      'observedAt',
-      { partition: 'day' },
-      true,
-      true,
-      'mongo-ds',
-      'unchecked',
-    );
+      timeColumn: 'observedAt',
+      objStgConf: { partition: 'day' },
+      defaultDataAccessEnabled: true,
+      cached: true,
+      datasourceId: 'mongo-ds',
+      validationMode: 'unchecked',
+    });
 
     // First fetch (agenda.now) is bounded by windowSize (1 week back).
     expect(agenda.now).toHaveBeenCalledWith(
@@ -7146,30 +7141,29 @@ describe('fetchFDA with Mongo window refresh policies', () => {
     const fixedDate = new Date('2026-07-21T00:00:00.000Z');
     jest.useFakeTimers({ now: fixedDate });
 
-    await fetchFDA(
-      'fda_mongo_window_agg',
-      {
+    await fetchFDA({
+      fdaId: 'fda_mongo_window_agg',
+      query: {
         collection: 'events',
         aggregation: [
           { $match: { site: 'lab' } },
           { $project: { observedAt: 1, site: 1 } },
         ],
       },
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: { refreshInterval: '1 hour', fetchSize: 'hour' },
       },
-      'observedAt',
-      undefined,
-      true,
-      true,
-      'mongo-ds',
-      'unchecked',
-    );
+      timeColumn: 'observedAt',
+      defaultDataAccessEnabled: true,
+      cached: true,
+      datasourceId: 'mongo-ds',
+      validationMode: 'unchecked',
+    });
 
     // No windowSize is configured, so the immediate first fetch (agenda.now) stays
     // unrestricted ("infinite window"); only the recurring fetch is bounded, by fetchSize.
@@ -7195,14 +7189,14 @@ describe('fetchFDA with Mongo window refresh policies', () => {
   });
 
   test('schedules clean-partition-recurring for a windowed Mongo FDA', async () => {
-    await fetchFDA(
-      'fda_mongo_window_clean',
-      { collection: 'events', filter: {} },
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    await fetchFDA({
+      fdaId: 'fda_mongo_window_clean',
+      query: { collection: 'events', filter: {} },
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '1 day',
@@ -7210,13 +7204,13 @@ describe('fetchFDA with Mongo window refresh policies', () => {
           windowSize: 'week',
         },
       },
-      'observedAt',
-      { partition: 'day' },
-      true,
-      true,
-      'mongo-ds',
-      'unchecked',
-    );
+      timeColumn: 'observedAt',
+      objStgConf: { partition: 'day' },
+      defaultDataAccessEnabled: true,
+      cached: true,
+      datasourceId: 'mongo-ds',
+      validationMode: 'unchecked',
+    });
 
     expect(agenda.create).toHaveBeenCalledWith('clean-partition-recurring', {
       fdaId: 'fda_mongo_window_clean',
@@ -7229,28 +7223,27 @@ describe('fetchFDA with Mongo window refresh policies', () => {
 
   test('rejects Mongo window FDA when timeColumn is missing from projection', async () => {
     await expect(
-      fetchFDA(
-        'fda_mongo_window_invalid',
-        {
+      fetchFDA({
+        fdaId: 'fda_mongo_window_invalid',
+        query: {
           collection: 'events',
           filter: { status: 'ok' },
           projection: { status: 1 },
         },
-        'svc',
-        'public',
-        '/servicepath',
-        'desc',
-        {
+        service: 'svc',
+        visibility: 'public',
+        servicePath: '/servicepath',
+        description: 'desc',
+        refreshPolicy: {
           type: 'window',
           params: { refreshInterval: '1 hour', fetchSize: 'hour' },
         },
-        'observedAt',
-        undefined,
-        true,
-        true,
-        'mongo-ds',
-        'unchecked',
-      ),
+        timeColumn: 'observedAt',
+        defaultDataAccessEnabled: true,
+        cached: true,
+        datasourceId: 'mongo-ds',
+        validationMode: 'unchecked',
+      }),
     ).rejects.toMatchObject({
       status: 400,
       type: 'InvalidMongoFDAContract',
@@ -8175,23 +8168,22 @@ describe('lazy and onDemand FDAs', () => {
   });
 
   async function createFDA(refreshPolicy, { lazy, cached = true } = {}) {
-    return fetchFDA(
-      'fdaLazy',
-      'SELECT id FROM users',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
+    return fetchFDA({
+      fdaId: 'fdaLazy',
+      query: 'SELECT id FROM users',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
       refreshPolicy,
-      undefined,
-      {},
-      false,
+      objStgConf: {},
+      defaultDataAccessEnabled: false,
       cached,
-      'default',
-      'strict',
-      {},
+      datasourceId: 'default',
+      validationMode: 'strict',
+      downloadOptions: {},
       lazy,
-    );
+    });
   }
 
   test('creating a lazy FDA stores it idle and schedules no job', async () => {
@@ -8201,7 +8193,7 @@ describe('lazy and onDemand FDAs', () => {
     );
 
     expect(result).toEqual({ status: 'idle' });
-    expect(mongoMocks.createFDAMongo.mock.calls[0][14]).toBe(true);
+    expect(mongoMocks.createFDAMongo.mock.calls[0][0].lazy).toBe(true);
     expect(agenda.now).not.toHaveBeenCalled();
     expect(agenda.create).not.toHaveBeenCalled();
   });
@@ -8210,7 +8202,7 @@ describe('lazy and onDemand FDAs', () => {
     const result = await createFDA(onDemandPolicy);
 
     expect(result).toEqual({ status: 'idle' });
-    expect(mongoMocks.createFDAMongo.mock.calls[0][14]).toBe(true);
+    expect(mongoMocks.createFDAMongo.mock.calls[0][0].lazy).toBe(true);
     expect(agenda.now).not.toHaveBeenCalled();
   });
 
@@ -8218,7 +8210,7 @@ describe('lazy and onDemand FDAs', () => {
     const result = await createFDA({ type: 'none' });
 
     expect(result).toEqual({ status: 'pending' });
-    expect(mongoMocks.createFDAMongo.mock.calls[0][14]).toBe(false);
+    expect(mongoMocks.createFDAMongo.mock.calls[0][0].lazy).toBe(false);
     expect(agenda.now).toHaveBeenCalledWith(
       'refresh-fda',
       expect.objectContaining({ fdaId: 'fdaLazy' }),
@@ -8587,14 +8579,14 @@ describe('lazy and onDemand FDAs', () => {
   });
 
   test('creating a lazy window FDA schedules no job', async () => {
-    const result = await fetchFDA(
-      'fdaLazy',
-      'SELECT id, observed_at FROM users',
-      'svc',
-      'public',
-      '/servicepath',
-      'desc',
-      {
+    const result = await fetchFDA({
+      fdaId: 'fdaLazy',
+      query: 'SELECT id, observed_at FROM users',
+      service: 'svc',
+      visibility: 'public',
+      servicePath: '/servicepath',
+      description: 'desc',
+      refreshPolicy: {
         type: 'window',
         params: {
           refreshInterval: '1 day',
@@ -8602,15 +8594,15 @@ describe('lazy and onDemand FDAs', () => {
           windowSize: '1 week',
         },
       },
-      'observed_at',
-      { partition: 'day' },
-      false,
-      true,
-      'default',
-      'strict',
-      {},
-      true,
-    );
+      timeColumn: 'observed_at',
+      objStgConf: { partition: 'day' },
+      defaultDataAccessEnabled: false,
+      cached: true,
+      datasourceId: 'default',
+      validationMode: 'strict',
+      downloadOptions: {},
+      lazy: true,
+    });
 
     expect(result).toEqual({ status: 'idle' });
     expect(agenda.now).not.toHaveBeenCalled();
@@ -8822,21 +8814,21 @@ describe('lazy and onDemand FDAs', () => {
     'rejects the FDA when %s',
     async (_name, refreshPolicy, timeColumn, objStgConf, message) => {
       await expect(
-        fetchFDA(
-          'fdaLazy',
-          'SELECT id, observed_at FROM users',
-          'svc',
-          'public',
-          '/servicepath',
-          'desc',
+        fetchFDA({
+          fdaId: 'fdaLazy',
+          query: 'SELECT id, observed_at FROM users',
+          service: 'svc',
+          visibility: 'public',
+          servicePath: '/servicepath',
+          description: 'desc',
           refreshPolicy,
           timeColumn,
           objStgConf,
-          false,
-          true,
-          'default',
-          'strict',
-        ),
+          defaultDataAccessEnabled: false,
+          cached: true,
+          datasourceId: 'default',
+          validationMode: 'strict',
+        }),
       ).rejects.toMatchObject({ status: 400, type: 'InvalidParam', message });
       expect(mongoMocks.createFDAMongo).not.toHaveBeenCalled();
     },
