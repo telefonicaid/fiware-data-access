@@ -52,5 +52,43 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
       expect(res.text).toContain('# TYPE fda_up gauge');
       expect(res.text).toContain('# EOF');
     });
+
+    test('GET and POST /logLevel read and change the log level at runtime', async () => {
+      const url = `http://127.0.0.1:${getAppPort()}/logLevel`;
+
+      const initial = await httpReq({ method: 'GET', url });
+      expect(initial.status).toBe(200);
+      expect(['INFO', 'WARN', 'ERROR', 'DEBUG']).toContain(initial.json.level);
+
+      try {
+        const changed = await httpReq({
+          method: 'POST',
+          url,
+          body: { level: 'debug' },
+        });
+        expect(changed.status).toBe(200);
+        expect(changed.json).toEqual({ level: 'DEBUG' });
+
+        const check = await httpReq({ method: 'GET', url });
+        expect(check.json).toEqual({ level: 'DEBUG' });
+
+        const invalid = await httpReq({
+          method: 'POST',
+          url,
+          body: { level: 'verbose' },
+        });
+        expect(invalid.status).toBe(400);
+        expect(invalid.json.error).toBe('BadRequest');
+
+        const unchanged = await httpReq({ method: 'GET', url });
+        expect(unchanged.json).toEqual({ level: 'DEBUG' });
+      } finally {
+        await httpReq({
+          method: 'POST',
+          url,
+          body: { level: initial.json.level },
+        });
+      }
+    });
   });
 }
