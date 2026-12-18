@@ -1028,6 +1028,16 @@
  *           pageSize: 10
  *           totalRows: 2
  *
+ *     LogLevel:
+ *       type: object
+ *       required: [level]
+ *       properties:
+ *         level:
+ *           type: string
+ *           enum: [INFO, WARN, ERROR, DEBUG]
+ *       example:
+ *         level: DEBUG
+ *
  *     HealthPayload:
  *       type: object
  *       properties:

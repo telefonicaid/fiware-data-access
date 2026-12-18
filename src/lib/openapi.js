@@ -64,6 +64,11 @@ export const openApiSpec = swaggerJsdoc({
       { name: 'Health', description: 'Service liveness/status.' },
       { name: 'Metrics', description: 'Prometheus/OpenMetrics telemetry.' },
       {
+        name: 'Admin',
+        description:
+          'Operations on the running process, such as its log level.',
+      },
+      {
         name: 'Datasources',
         description:
           'Connection configuration (PostgreSQL/MongoDB) used to fetch FDAs, scoped by `Fiware-Service`.',
@@ -99,6 +104,7 @@ export const openApiSpec = swaggerJsdoc({
   apis: [
     join(__dirname, 'openapiComponents.js'),
     join(__dirname, '../routes/health.js'),
+    join(__dirname, '../routes/logLevel.js'),
     join(__dirname, '../routes/datasources.js'),
     join(__dirname, '../routes/fdas.js'),
     join(__dirname, '../routes/das.js'),
