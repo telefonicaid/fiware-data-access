@@ -26,7 +26,10 @@ import Ajv from 'ajv';
 import dotenv from 'dotenv';
 import clone from 'lodash/clone.js';
 import { getBasicLogger } from './utils/logger.js';
-import { DEFAULT_DUCKDB_MEMORY_SAMPLE_INTERVAL_MS } from './constants.js';
+import {
+  DEFAULT_DUCKDB_MEMORY_SAMPLE_INTERVAL_MS,
+  LOG_LEVELS,
+} from './constants.js';
 
 dotenv.config();
 const ajvSchema = new Ajv({ useDefaults: true, coerceTypes: true });
@@ -160,7 +163,7 @@ const envVarsSchema = {
     FDA_LOG_LEVEL: {
       type: 'string',
       default: 'INFO',
-      enum: ['INFO', 'WARN', 'ERROR', 'DEBUG'],
+      enum: LOG_LEVELS,
     },
     FDA_LOG_COMP: {
       type: 'string',

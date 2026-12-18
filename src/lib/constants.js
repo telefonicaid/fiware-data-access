@@ -24,6 +24,9 @@
 
 // Single source of truth for enum-like constants shared across src/lib and src/routes.
 
+// Logging
+export const LOG_LEVELS = ['INFO', 'WARN', 'ERROR', 'DEBUG'];
+
 // Datasources
 export const DEFAULT_DATASOURCE_ID = 'default';
 export const SUPPORTED_DATASOURCE_TYPES = new Set(['postgres', 'mongodb']);
