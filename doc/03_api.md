@@ -10,6 +10,9 @@
         -   [Health Check `GET /health`](#health-check-get-health)
     -   [Metrics Endpoint](#metrics-endpoint)
         -   [Retrieve metrics `GET /metrics`](#retrieve-metrics-get-metrics)
+    -   [Log Level Endpoint](#log-level-endpoint)
+        -   [Get log level `GET /logLevel`](#get-log-level-get-loglevel)
+        -   [Change log level `POST /logLevel`](#change-log-level-post-loglevel)
     -   [Resource Accounting](#resource-accounting)
     -   [Datasource payload datamodel](#datasource-payload-datamodel)
     -   [Datasources operations](#datasources-operations)
@@ -548,6 +551,76 @@ fda_jobs_agenda_total 7
 ...
 # EOF
 ```
+
+### Log Level Endpoint
+
+These endpoints read and change the log level of the running FDA process, so it can be raised to `DEBUG` for a diagnosis
+and lowered again without a restart. They do not require the `Fiware-Service` header and, like `/health` and `/metrics`,
+are meant for operators: FDA does not authenticate them, so restrict who can reach them in the deployment (for example,
+do not expose them through the public ingress).
+
+The level starts as `FDA_LOG_LEVEL`. A change:
+
+-   applies only to the process that serves the request. With several API replicas behind a load balancer, send the
+    request to each replica. A process that runs only the Fetcher role (`FDA_ROLE_APISERVER=false`) has no HTTP server,
+    so its level can only be set with `FDA_LOG_LEVEL`.
+-   applies to every log line written after it, including background jobs that start later. A job that is already
+    running keeps the level it started with until it ends.
+-   is not persisted: after a restart the process uses `FDA_LOG_LEVEL` again.
+
+#### Get log level `GET /logLevel`
+
+**Response code**
+
+-   `200 OK`
+
+**Response payload**
+
+```json
+{
+    "level": "INFO"
+}
+```
+
+#### Change log level `POST /logLevel`
+
+**Request payload**
+
+```json
+{
+    "level": "debug"
+}
+```
+
+`level` is one of `INFO`, `WARN`, `ERROR`, `DEBUG`, case insensitive.
+
+**Response code**
+
+-   `200 OK` — the level has been changed.
+-   `400 Bad Request` — `level` is missing, is not a string or is not a supported level. The level does not change.
+
+**Response payload**
+
+The level in use after the change, in upper case:
+
+```json
+{
+    "level": "DEBUG"
+}
+```
+
+Error example:
+
+```json
+{
+    "error": "BadRequest",
+    "description": "Invalid log level \"verbose\". Allowed values (case insensitive): INFO, WARN, ERROR, DEBUG."
+}
+```
+
+The change is logged as `Log level changed from INFO to DEBUG` at `INFO` level, so it is visible when the new level is
+`INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR`, the `API request completed` line of the request,
+written with the previous level, records it.
 
 ### Datasource payload datamodel
 

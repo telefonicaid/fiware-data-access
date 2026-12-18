@@ -357,6 +357,8 @@ async function loadIndexModule({
     createChildLogger: jest.fn(() => childLoggerMock),
     getInitialLogger: () => initialLoggerMock,
     runWithLogger: runWithLoggerMock,
+    getLogLevel: jest.fn(() => 'INFO'),
+    setLogLevel: jest.fn((level) => level.toUpperCase()),
   }));
 
   await jest.unstable_mockModule('../../src/lib/compat/cdaAdapter.js', () => ({
@@ -1165,11 +1167,24 @@ describe('index routes - validation and middleware branches', () => {
     expect(res.text).toContain('# TYPE fda_usage_storage_partitions gauge');
   });
 
+  test('serves GET and POST /logLevel', async () => {
+    const getRes = await request(app).get('/logLevel').expect(200);
+    expect(getRes.body).toEqual({ level: 'INFO' });
+
+    const postRes = await request(app)
+      .post('/logLevel')
+      .send({ level: 'debug' })
+      .expect(200);
+    expect(postRes.body).toEqual({ level: 'DEBUG' });
+  });
+
   test('serves OpenAPI/Swagger documentation at /api-docs and /api-docs.json', async () => {
     const specRes = await request(app).get('/api-docs.json').expect(200);
     expect(specRes.headers['content-type']).toContain('application/json');
     expect(specRes.body.openapi).toBe('3.0.3');
     expect(specRes.body.paths['/health']).toBeDefined();
+    expect(specRes.body.paths['/logLevel'].get).toBeDefined();
+    expect(specRes.body.paths['/logLevel'].post).toBeDefined();
     expect(specRes.body.paths['/{visibility}/fdas']).toBeDefined();
 
     await request(app).get('/api-docs').expect(301);

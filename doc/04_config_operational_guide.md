@@ -661,7 +661,9 @@ When the temporary Parquet files of an FDA are removed, after a failed fetch or 
 
 -   **Log level**:  
     Set `FDA_LOG_LEVEL` to `DEBUG` during troubleshooting to get detailed operational logs, but use `INFO` or higher in
-    production to avoid excessive log volume.
+    production to avoid excessive log volume. To change the level of a running API process without a restart, use
+    `GET /logLevel` and `POST /logLevel` (see [Log Level Endpoint](/doc/03_api.md#log-level-endpoint)); the change is
+    lost on restart.
 
 ---
 
