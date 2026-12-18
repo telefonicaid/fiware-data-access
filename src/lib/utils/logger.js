@@ -29,6 +29,9 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
+import { LOG_LEVELS } from '../constants.js';
+import { FDAError } from '../fdaError.js';
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const packageInfo = JSON.parse(
@@ -54,6 +57,28 @@ export function initLogger(config) {
     srv: 'n/a',
     subsrv: 'n/a',
   });
+}
+
+export function getLogLevel() {
+  return logger.getLevel().toUpperCase();
+}
+
+export function setLogLevel(level) {
+  const normalized =
+    typeof level === 'string' ? level.trim().toUpperCase() : '';
+
+  if (!LOG_LEVELS.includes(normalized)) {
+    throw new FDAError(
+      400,
+      'BadRequest',
+      `Invalid log level ${JSON.stringify(level ?? null)}. Allowed values (case insensitive): ${LOG_LEVELS.join(', ')}.`,
+    );
+  }
+
+  const previous = getLogLevel();
+  logger.setLevel(normalized);
+  logger.info(`Log level changed from ${previous} to ${normalized}`);
+  return normalized;
 }
 
 export function getBasicLogger() {
