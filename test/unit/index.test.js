@@ -1185,6 +1185,7 @@ describe('index routes - validation and middleware branches', () => {
     expect(specRes.body.paths['/health']).toBeDefined();
     expect(specRes.body.paths['/logLevel'].get).toBeDefined();
     expect(specRes.body.paths['/logLevel'].post).toBeDefined();
+    expect(specRes.body.paths['/admin/log'].get).toBeDefined();
     expect(specRes.body.paths['/admin/log'].put).toBeDefined();
     expect(specRes.body.paths['/{visibility}/fdas']).toBeDefined();
 

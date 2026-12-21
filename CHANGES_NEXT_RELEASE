@@ -1,4 +1,4 @@
-- Add: `PUT /admin/log?level=DEBUG` to change the log level using the request format of other FIWARE components for compatibility
+- Add: `GET /admin/log` and `PUT /admin/log?level=DEBUG` to read and change the log level using the request format of other FIWARE components for compatibility
 - Add: `GET /logLevel` and `POST /logLevel` to read and change the log level (`INFO`, `WARN`, `ERROR`, `DEBUG`, case insensitive) of a running API process without a restart; an invalid level is rejected with 400 `BadRequest` (#424)
 - Update: `pg` dependency from 8.16.3 to 8.23.1 and `pg-cursor` from 2.19.0 to 2.22.1
 - Fix: a query that fails before sending any data on an FDA with a download policy (cached or only-fresh) no longer consumes a download; downloads interrupted mid-stream still count (#375)

@@ -79,6 +79,21 @@ const router = express.Router();
  *       '400':
  *         $ref: '#/components/responses/BadRequest'
  * /admin/log:
+ *   get:
+ *     tags: [Admin]
+ *     operationId: getAdminLogLevel
+ *     summary: Retrieve the current log level
+ *     description: >
+ *       Uses the request format of other FIWARE components for compatibility. Returns the current log level
+ *       of this FDA process, like `GET /logLevel`. Does not require the `Fiware-Service` header.
+ *       FDA does not authenticate this endpoint; restrict access in the deployment.
+ *     responses:
+ *       '200':
+ *         description: Current log level.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/LogLevel'
  *   put:
  *     tags: [Admin]
  *     operationId: setAdminLogLevel
@@ -110,7 +125,7 @@ const router = express.Router();
  *       '400':
  *         $ref: '#/components/responses/BadRequest'
  */
-router.get('/logLevel', (req, res) => {
+router.get(['/logLevel', '/admin/log'], (req, res) => {
   res.status(200).json({ level: getLogLevel() });
 });
 

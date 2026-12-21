@@ -91,10 +91,16 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
       }
     });
 
-    test('PUT /admin/log changes the log level and rejects invalid values', async () => {
+    test('GET and PUT /admin/log read and change the log level', async () => {
       const base = `http://127.0.0.1:${getAppPort()}`;
       const initial = await httpReq({ method: 'GET', url: `${base}/logLevel` });
       expect(initial.status).toBe(200);
+      const initialAdmin = await httpReq({
+        method: 'GET',
+        url: `${base}/admin/log`,
+      });
+      expect(initialAdmin.status).toBe(200);
+      expect(initialAdmin.json).toEqual(initial.json);
 
       try {
         const changed = await httpReq({
@@ -106,6 +112,12 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
 
         const check = await httpReq({ method: 'GET', url: `${base}/logLevel` });
         expect(check.json).toEqual({ level: 'DEBUG' });
+        const adminCheck = await httpReq({
+          method: 'GET',
+          url: `${base}/admin/log`,
+        });
+        expect(adminCheck.status).toBe(200);
+        expect(adminCheck.json).toEqual({ level: 'DEBUG' });
 
         for (const suffix of ['', '?level=verbose']) {
           const invalid = await httpReq({

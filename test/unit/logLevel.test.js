@@ -76,6 +76,22 @@ describe('log level', () => {
     expect(res.body).toEqual({ level: 'WARN' });
   });
 
+  test('GET /admin/log reflects changes from both log level endpoints', async () => {
+    expect((await request(app).get('/admin/log').expect(200)).body).toEqual({
+      level: 'INFO',
+    });
+
+    await request(app).put('/admin/log?level=DEBUG').expect(200);
+    expect((await request(app).get('/admin/log').expect(200)).body).toEqual({
+      level: 'DEBUG',
+    });
+
+    await request(app).post('/logLevel').send({ level: 'warn' }).expect(200);
+    expect((await request(app).get('/admin/log').expect(200)).body).toEqual({
+      level: 'WARN',
+    });
+  });
+
   test.each([
     ['debug', 'DEBUG'],
     ['Info', 'INFO'],

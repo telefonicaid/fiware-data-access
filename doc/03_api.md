@@ -13,6 +13,7 @@
     -   [Log Level Endpoint](#log-level-endpoint)
         -   [Get log level `GET /logLevel`](#get-log-level-get-loglevel)
         -   [Change log level `POST /logLevel`](#change-log-level-post-loglevel)
+        -   [Get log level `GET /admin/log`](#get-log-level-get-adminlog)
         -   [Change log level `PUT /admin/log`](#change-log-level-put-adminlog)
     -   [Resource Accounting](#resource-accounting)
     -   [Datasource payload datamodel](#datasource-payload-datamodel)
@@ -624,6 +625,16 @@ The change is logged as `Log level changed from INFO to DEBUG` at `INFO` level, 
 `INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR` from `INFO` or `DEBUG`, the `API request completed`
 line of the request, written with the previous level, records it. Changes from `WARN` or `ERROR` to either of those
 levels are not logged.
+
+#### Get log level `GET /admin/log`
+
+For compatibility with the request format used by other FIWARE components, the current level can also be retrieved with:
+
+```bash
+curl -i -X GET 'http://localhost:8080/admin/log'
+```
+
+The response code and JSON payload are the same as for `GET /logLevel`.
 
 #### Change log level `PUT /admin/log`
 
