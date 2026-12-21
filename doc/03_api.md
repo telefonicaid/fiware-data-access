@@ -10,6 +10,9 @@
         -   [Health Check `GET /health`](#health-check-get-health)
     -   [Metrics Endpoint](#metrics-endpoint)
         -   [Retrieve metrics `GET /metrics`](#retrieve-metrics-get-metrics)
+    -   [Log Level Endpoint](#log-level-endpoint)
+        -   [Get log level `GET /admin/log`](#get-log-level-get-adminlog)
+        -   [Change log level `PUT /admin/log`](#change-log-level-put-adminlog)
     -   [Resource Accounting](#resource-accounting)
     -   [Datasource payload datamodel](#datasource-payload-datamodel)
     -   [Datasources operations](#datasources-operations)
@@ -548,6 +551,82 @@ fda_jobs_agenda_total 7
 ...
 # EOF
 ```
+
+### Log Level Endpoint
+
+These endpoints read and change the log level of the running FDA process, so it can be raised to `DEBUG` for a diagnosis
+and lowered again without a restart. They do not require the `Fiware-Service` header and, like `/health` and `/metrics`,
+are meant for operators: FDA does not authenticate them, so restrict who can reach them in the deployment (for example,
+do not expose them through the public ingress).
+
+The level starts as `FDA_LOG_LEVEL`. A change:
+
+-   applies only to the process that serves the request. With several API replicas behind a load balancer, send the
+    request to each replica. It does not change the level of a Fetcher running in a separate process. A process that
+    runs only the Fetcher role (`FDA_ROLE_APISERVER=false`) has no HTTP server, so its level can only be set with
+    `FDA_LOG_LEVEL`.
+-   applies to subsequent HTTP requests and background jobs. HTTP requests and jobs already running keep the level they
+    started with until they end.
+-   is not persisted: after a restart the process uses `FDA_LOG_LEVEL` again.
+
+#### Get log level `GET /admin/log`
+
+The endpoint uses the request format of other FIWARE components for compatibility:
+
+```bash
+curl -i -X GET 'http://localhost:8080/admin/log'
+```
+
+**Response code**
+
+-   `200 OK`
+
+**Response payload**
+
+```json
+{
+    "level": "INFO"
+}
+```
+
+#### Change log level `PUT /admin/log`
+
+The level is supplied as a query parameter, using the request format of other FIWARE components:
+
+```bash
+curl -i -X PUT 'http://localhost:8080/admin/log?level=DEBUG'
+```
+
+`level` is one of `INFO`, `WARN`, `ERROR`, `DEBUG`, case insensitive.
+
+**Response code**
+
+-   `200 OK` — the level has been changed.
+-   `400 Bad Request` — `level` is missing, repeated, empty or unsupported. The level does not change.
+
+**Response payload**
+
+The level in use after the change, in upper case:
+
+```json
+{
+    "level": "DEBUG"
+}
+```
+
+Error example:
+
+```json
+{
+    "error": "BadRequest",
+    "description": "Invalid log level \"verbose\". Allowed values (case insensitive): INFO, WARN, ERROR, DEBUG."
+}
+```
+
+The change is logged as `Log level changed from INFO to DEBUG` at `INFO` level, so it is visible when the new level is
+`INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR` from `INFO` or `DEBUG`, the `API request completed`
+line of the request, written with the previous level, records it. Changes from `WARN` or `ERROR` to either of those
+levels are not logged.
 
 ### Datasource payload datamodel
 

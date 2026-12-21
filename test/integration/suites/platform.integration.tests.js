@@ -52,5 +52,46 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
       expect(res.text).toContain('# TYPE fda_up gauge');
       expect(res.text).toContain('# EOF');
     });
+
+    test('GET and PUT /admin/log read and change the log level', async () => {
+      const base = `http://127.0.0.1:${getAppPort()}`;
+      const url = `${base}/admin/log`;
+      const initial = await httpReq({ method: 'GET', url });
+      expect(initial.status).toBe(200);
+      expect(['INFO', 'WARN', 'ERROR', 'DEBUG']).toContain(initial.json.level);
+
+      try {
+        const changed = await httpReq({
+          method: 'PUT',
+          url: `${url}?level=DEBUG`,
+        });
+        expect(changed.status).toBe(200);
+        expect(changed.json).toEqual({ level: 'DEBUG' });
+
+        const check = await httpReq({ method: 'GET', url });
+        expect(check.status).toBe(200);
+        expect(check.json).toEqual({ level: 'DEBUG' });
+
+        for (const suffix of ['', '?level=verbose']) {
+          const invalid = await httpReq({
+            method: 'PUT',
+            url: `${url}${suffix}`,
+          });
+          expect(invalid.status).toBe(400);
+          expect(invalid.json.error).toBe('BadRequest');
+        }
+
+        const unchanged = await httpReq({
+          method: 'GET',
+          url,
+        });
+        expect(unchanged.json).toEqual({ level: 'DEBUG' });
+      } finally {
+        await httpReq({
+          method: 'PUT',
+          url: `${url}?level=${encodeURIComponent(initial.json.level)}`,
+        });
+      }
+    });
   });
 }

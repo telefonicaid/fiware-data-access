@@ -43,6 +43,7 @@ import {
 import { onRequestStart, onRequestFinish } from './lib/metrics.js';
 import apiDocsRouter from './routes/apiDocs.js';
 import healthRouter from './routes/health.js';
+import logLevelRouter from './routes/logLevel.js';
 import datasourcesRouter from './routes/datasources.js';
 import fdasRouter from './routes/fdas.js';
 import dasRouter from './routes/das.js';
@@ -121,6 +122,7 @@ app.use((req, res, next) => {
 });
 
 app.use(healthRouter);
+app.use(logLevelRouter);
 app.use(apiDocsRouter);
 app.use(fdasRouter);
 app.use(dasRouter);

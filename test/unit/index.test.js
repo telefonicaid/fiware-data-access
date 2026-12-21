@@ -357,6 +357,8 @@ async function loadIndexModule({
     createChildLogger: jest.fn(() => childLoggerMock),
     getInitialLogger: () => initialLoggerMock,
     runWithLogger: runWithLoggerMock,
+    getLogLevel: jest.fn(() => 'INFO'),
+    setLogLevel: jest.fn((level) => level.toUpperCase()),
   }));
 
   await jest.unstable_mockModule('../../src/lib/compat/cdaAdapter.js', () => ({
@@ -1170,6 +1172,8 @@ describe('index routes - validation and middleware branches', () => {
     expect(specRes.headers['content-type']).toContain('application/json');
     expect(specRes.body.openapi).toBe('3.0.3');
     expect(specRes.body.paths['/health']).toBeDefined();
+    expect(specRes.body.paths['/admin/log'].get).toBeDefined();
+    expect(specRes.body.paths['/admin/log'].put).toBeDefined();
     expect(specRes.body.paths['/{visibility}/fdas']).toBeDefined();
 
     await request(app).get('/api-docs').expect(301);
