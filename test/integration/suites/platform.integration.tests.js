@@ -53,76 +53,29 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
       expect(res.text).toContain('# EOF');
     });
 
-    test('GET and POST /logLevel read and change the log level at runtime', async () => {
-      const url = `http://127.0.0.1:${getAppPort()}/logLevel`;
-
+    test('GET and PUT /admin/log read and change the log level', async () => {
+      const base = `http://127.0.0.1:${getAppPort()}`;
+      const url = `${base}/admin/log`;
       const initial = await httpReq({ method: 'GET', url });
       expect(initial.status).toBe(200);
       expect(['INFO', 'WARN', 'ERROR', 'DEBUG']).toContain(initial.json.level);
 
       try {
         const changed = await httpReq({
-          method: 'POST',
-          url,
-          body: { level: 'debug' },
+          method: 'PUT',
+          url: `${url}?level=DEBUG`,
         });
         expect(changed.status).toBe(200);
         expect(changed.json).toEqual({ level: 'DEBUG' });
 
         const check = await httpReq({ method: 'GET', url });
+        expect(check.status).toBe(200);
         expect(check.json).toEqual({ level: 'DEBUG' });
-
-        const invalid = await httpReq({
-          method: 'POST',
-          url,
-          body: { level: 'verbose' },
-        });
-        expect(invalid.status).toBe(400);
-        expect(invalid.json.error).toBe('BadRequest');
-
-        const unchanged = await httpReq({ method: 'GET', url });
-        expect(unchanged.json).toEqual({ level: 'DEBUG' });
-      } finally {
-        await httpReq({
-          method: 'POST',
-          url,
-          body: { level: initial.json.level },
-        });
-      }
-    });
-
-    test('GET and PUT /admin/log read and change the log level', async () => {
-      const base = `http://127.0.0.1:${getAppPort()}`;
-      const initial = await httpReq({ method: 'GET', url: `${base}/logLevel` });
-      expect(initial.status).toBe(200);
-      const initialAdmin = await httpReq({
-        method: 'GET',
-        url: `${base}/admin/log`,
-      });
-      expect(initialAdmin.status).toBe(200);
-      expect(initialAdmin.json).toEqual(initial.json);
-
-      try {
-        const changed = await httpReq({
-          method: 'PUT',
-          url: `${base}/admin/log?level=DEBUG`,
-        });
-        expect(changed.status).toBe(200);
-        expect(changed.json).toEqual({ level: 'DEBUG' });
-
-        const check = await httpReq({ method: 'GET', url: `${base}/logLevel` });
-        expect(check.json).toEqual({ level: 'DEBUG' });
-        const adminCheck = await httpReq({
-          method: 'GET',
-          url: `${base}/admin/log`,
-        });
-        expect(adminCheck.status).toBe(200);
-        expect(adminCheck.json).toEqual({ level: 'DEBUG' });
 
         for (const suffix of ['', '?level=verbose']) {
           const invalid = await httpReq({
             method: 'PUT',
-            url: `${base}/admin/log${suffix}`,
+            url: `${url}${suffix}`,
           });
           expect(invalid.status).toBe(400);
           expect(invalid.json.error).toBe('BadRequest');
@@ -130,14 +83,13 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
 
         const unchanged = await httpReq({
           method: 'GET',
-          url: `${base}/logLevel`,
+          url,
         });
         expect(unchanged.json).toEqual({ level: 'DEBUG' });
       } finally {
         await httpReq({
-          method: 'POST',
-          url: `${base}/logLevel`,
-          body: { level: initial.json.level },
+          method: 'PUT',
+          url: `${url}?level=${encodeURIComponent(initial.json.level)}`,
         });
       }
     });

@@ -11,8 +11,6 @@
     -   [Metrics Endpoint](#metrics-endpoint)
         -   [Retrieve metrics `GET /metrics`](#retrieve-metrics-get-metrics)
     -   [Log Level Endpoint](#log-level-endpoint)
-        -   [Get log level `GET /logLevel`](#get-log-level-get-loglevel)
-        -   [Change log level `POST /logLevel`](#change-log-level-post-loglevel)
         -   [Get log level `GET /admin/log`](#get-log-level-get-adminlog)
         -   [Change log level `PUT /admin/log`](#change-log-level-put-adminlog)
     -   [Resource Accounting](#resource-accounting)
@@ -571,7 +569,13 @@ The level starts as `FDA_LOG_LEVEL`. A change:
     started with until they end.
 -   is not persisted: after a restart the process uses `FDA_LOG_LEVEL` again.
 
-#### Get log level `GET /logLevel`
+#### Get log level `GET /admin/log`
+
+The endpoint uses the request format of other FIWARE components for compatibility:
+
+```bash
+curl -i -X GET 'http://localhost:8080/admin/log'
+```
 
 **Response code**
 
@@ -585,14 +589,12 @@ The level starts as `FDA_LOG_LEVEL`. A change:
 }
 ```
 
-#### Change log level `POST /logLevel`
+#### Change log level `PUT /admin/log`
 
-**Request payload**
+The level is supplied as a query parameter, using the request format of other FIWARE components:
 
-```json
-{
-    "level": "debug"
-}
+```bash
+curl -i -X PUT 'http://localhost:8080/admin/log?level=DEBUG'
 ```
 
 `level` is one of `INFO`, `WARN`, `ERROR`, `DEBUG`, case insensitive.
@@ -600,7 +602,7 @@ The level starts as `FDA_LOG_LEVEL`. A change:
 **Response code**
 
 -   `200 OK` — the level has been changed.
--   `400 Bad Request` — `level` is missing, is not a string or is not a supported level. The level does not change.
+-   `400 Bad Request` — `level` is missing, repeated, empty or unsupported. The level does not change.
 
 **Response payload**
 
@@ -625,28 +627,6 @@ The change is logged as `Log level changed from INFO to DEBUG` at `INFO` level, 
 `INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR` from `INFO` or `DEBUG`, the `API request completed`
 line of the request, written with the previous level, records it. Changes from `WARN` or `ERROR` to either of those
 levels are not logged.
-
-#### Get log level `GET /admin/log`
-
-For compatibility with the request format used by other FIWARE components, the current level can also be retrieved with:
-
-```bash
-curl -i -X GET 'http://localhost:8080/admin/log'
-```
-
-The response code and JSON payload are the same as for `GET /logLevel`.
-
-#### Change log level `PUT /admin/log`
-
-For compatibility with the request format used by other FIWARE components, the level can also be supplied as a query
-parameter:
-
-```bash
-curl -i -X PUT 'http://localhost:8080/admin/log?level=DEBUG'
-```
-
-The accepted levels, response payload and error handling are the same as for `POST /logLevel`. A missing, repeated,
-empty or unsupported `level` is rejected with `400 Bad Request` and leaves the current level unchanged.
 
 ### Datasource payload datamodel
 
