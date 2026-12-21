@@ -90,5 +90,44 @@ export function registerPlatformIntegrationTests({ getAppPort, httpReq }) {
         });
       }
     });
+
+    test('PUT /admin/log changes the log level and rejects invalid values', async () => {
+      const base = `http://127.0.0.1:${getAppPort()}`;
+      const initial = await httpReq({ method: 'GET', url: `${base}/logLevel` });
+      expect(initial.status).toBe(200);
+
+      try {
+        const changed = await httpReq({
+          method: 'PUT',
+          url: `${base}/admin/log?level=DEBUG`,
+        });
+        expect(changed.status).toBe(200);
+        expect(changed.json).toEqual({ level: 'DEBUG' });
+
+        const check = await httpReq({ method: 'GET', url: `${base}/logLevel` });
+        expect(check.json).toEqual({ level: 'DEBUG' });
+
+        for (const suffix of ['', '?level=verbose']) {
+          const invalid = await httpReq({
+            method: 'PUT',
+            url: `${base}/admin/log${suffix}`,
+          });
+          expect(invalid.status).toBe(400);
+          expect(invalid.json.error).toBe('BadRequest');
+        }
+
+        const unchanged = await httpReq({
+          method: 'GET',
+          url: `${base}/logLevel`,
+        });
+        expect(unchanged.json).toEqual({ level: 'DEBUG' });
+      } finally {
+        await httpReq({
+          method: 'POST',
+          url: `${base}/logLevel`,
+          body: { level: initial.json.level },
+        });
+      }
+    });
   });
 }

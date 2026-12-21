@@ -662,8 +662,11 @@ When the temporary Parquet files of an FDA are removed, after a failed fetch or 
 -   **Log level**:  
     Set `FDA_LOG_LEVEL` to `DEBUG` during troubleshooting to get detailed operational logs, but use `INFO` or higher in
     production to avoid excessive log volume. To change the level of a running API process without a restart, use
-    `GET /logLevel` and `POST /logLevel` (see [Log Level Endpoint](/doc/03_api.md#log-level-endpoint)); the change is
-    lost on restart.
+    `GET /logLevel` to read it and `POST /logLevel` or `PUT /admin/log?level=DEBUG` to change it. The latter uses the
+    request format of other FIWARE components for compatibility. These endpoints are unauthenticated and must be
+    restricted in the deployment. The change only affects the process receiving the request, not a separate Fetcher, and
+    is lost on restart. HTTP requests and background jobs already running keep their previous level. See
+    [Log Level Endpoint](/doc/03_api.md#log-level-endpoint).
 
 ---
 

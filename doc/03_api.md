@@ -13,6 +13,7 @@
     -   [Log Level Endpoint](#log-level-endpoint)
         -   [Get log level `GET /logLevel`](#get-log-level-get-loglevel)
         -   [Change log level `POST /logLevel`](#change-log-level-post-loglevel)
+        -   [Change log level `PUT /admin/log`](#change-log-level-put-adminlog)
     -   [Resource Accounting](#resource-accounting)
     -   [Datasource payload datamodel](#datasource-payload-datamodel)
     -   [Datasources operations](#datasources-operations)
@@ -562,10 +563,11 @@ do not expose them through the public ingress).
 The level starts as `FDA_LOG_LEVEL`. A change:
 
 -   applies only to the process that serves the request. With several API replicas behind a load balancer, send the
-    request to each replica. A process that runs only the Fetcher role (`FDA_ROLE_APISERVER=false`) has no HTTP server,
-    so its level can only be set with `FDA_LOG_LEVEL`.
--   applies to every log line written after it, including background jobs that start later. A job that is already
-    running keeps the level it started with until it ends.
+    request to each replica. It does not change the level of a Fetcher running in a separate process. A process that
+    runs only the Fetcher role (`FDA_ROLE_APISERVER=false`) has no HTTP server, so its level can only be set with
+    `FDA_LOG_LEVEL`.
+-   applies to subsequent HTTP requests and background jobs. HTTP requests and jobs already running keep the level they
+    started with until they end.
 -   is not persisted: after a restart the process uses `FDA_LOG_LEVEL` again.
 
 #### Get log level `GET /logLevel`
@@ -619,8 +621,21 @@ Error example:
 ```
 
 The change is logged as `Log level changed from INFO to DEBUG` at `INFO` level, so it is visible when the new level is
-`INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR`, the `API request completed` line of the request,
-written with the previous level, records it.
+`INFO` or `DEBUG`. When the level is raised to `WARN` or `ERROR` from `INFO` or `DEBUG`, the `API request completed`
+line of the request, written with the previous level, records it. Changes from `WARN` or `ERROR` to either of those
+levels are not logged.
+
+#### Change log level `PUT /admin/log`
+
+For compatibility with the request format used by other FIWARE components, the level can also be supplied as a query
+parameter:
+
+```bash
+curl -i -X PUT 'http://localhost:8080/admin/log?level=DEBUG'
+```
+
+The accepted levels, response payload and error handling are the same as for `POST /logLevel`. A missing, repeated,
+empty or unsupported `level` is rejected with `400 Bad Request` and leaves the current level unchanged.
 
 ### Datasource payload datamodel
 

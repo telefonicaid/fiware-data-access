@@ -149,6 +149,48 @@ describe('log level', () => {
     expect(getLogLevel()).toBe('INFO');
   });
 
+  test.each([
+    ['DEBUG', 'DEBUG'],
+    ['Info', 'INFO'],
+    ['warn', 'WARN'],
+    [' error ', 'ERROR'],
+  ])('PUT /admin/log accepts %j', async (input, expected) => {
+    const res = await request(app)
+      .put('/admin/log')
+      .query({ level: input })
+      .expect(200);
+
+    expect(res.body).toEqual({ level: expected });
+    expect((await request(app).get('/logLevel').expect(200)).body).toEqual({
+      level: expected,
+    });
+  });
+
+  test('PUT /admin/log changes the effective log level', async () => {
+    logger.debug('hidden before PUT');
+    await request(app).put('/admin/log?level=DEBUG').expect(200);
+    logger.debug('visible after PUT');
+    await request(app).put('/admin/log?level=ERROR').expect(200);
+    logger.warn('hidden after PUT');
+
+    const output = lines.join('');
+    expect(output).not.toContain('hidden before PUT');
+    expect(output).toContain('visible after PUT');
+    expect(output).not.toContain('hidden after PUT');
+  });
+
+  test.each([
+    '/admin/log',
+    '/admin/log?level=',
+    '/admin/log?level=VERBOSE',
+    '/admin/log?level=DEBUG&level=ERROR',
+  ])('PUT %s rejects invalid or missing levels', async (url) => {
+    const res = await request(app).put(url).expect(400);
+
+    expect(res.body.error).toBe('BadRequest');
+    expect(getLogLevel()).toBe('INFO');
+  });
+
   test('setLogLevel returns the normalized level', () => {
     expect(setLogLevel('Debug')).toBe('DEBUG');
   });

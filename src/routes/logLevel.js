@@ -37,7 +37,8 @@ const router = express.Router();
  *     summary: Retrieve the current log level
  *     description: >
  *       Returns the log level this FDA process is using. It starts as `FDA_LOG_LEVEL` and changes with
- *       `POST /logLevel`. Does not require the `Fiware-Service` header.
+ *       `POST /logLevel` or `PUT /admin/log`. Does not require the `Fiware-Service` header.
+ *       FDA does not authenticate this endpoint; restrict access in the deployment.
  *     responses:
  *       '200':
  *         description: Current log level.
@@ -52,8 +53,10 @@ const router = express.Router();
  *     description: >
  *       Changes the log level of this FDA process without restarting it. The value is case insensitive and is
  *       returned in upper case. The change applies only to the process that serves the request and is lost on
- *       restart, when `FDA_LOG_LEVEL` applies again. Background jobs already running keep the level they started
- *       with. Does not require the `Fiware-Service` header.
+ *       restart, when `FDA_LOG_LEVEL` applies again. It does not affect a Fetcher in another process; a
+ *       Fetcher-only process has no HTTP server and must use `FDA_LOG_LEVEL`. HTTP requests and background
+ *       jobs already running keep the level they started with. Does not require the `Fiware-Service` header.
+ *       FDA does not authenticate this endpoint; restrict access in the deployment.
  *     requestBody:
  *       required: true
  *       content:
@@ -75,6 +78,37 @@ const router = express.Router();
  *               $ref: '#/components/schemas/LogLevel'
  *       '400':
  *         $ref: '#/components/responses/BadRequest'
+ * /admin/log:
+ *   put:
+ *     tags: [Admin]
+ *     operationId: setAdminLogLevel
+ *     summary: Change the log level using a query parameter
+ *     description: >
+ *       This endpoint uses the request format of other FIWARE components for compatibility.
+ *       Changes the log level of this FDA process without restarting it, like `POST /logLevel`.
+ *       The value is case insensitive and is returned in upper case. The change applies only to the
+ *       process that serves the request and is lost on restart, when `FDA_LOG_LEVEL` applies again. It does
+ *       not affect a Fetcher in another process; a Fetcher-only process has no HTTP server and must use
+ *       `FDA_LOG_LEVEL`. HTTP requests and background jobs already running keep the level they started with.
+ *       Does not require the `Fiware-Service` header. FDA does not authenticate this endpoint; restrict
+ *       access in the deployment.
+ *     parameters:
+ *       - in: query
+ *         name: level
+ *         required: true
+ *         description: One of `INFO`, `WARN`, `ERROR`, `DEBUG`, in any case.
+ *         schema:
+ *           type: string
+ *         example: DEBUG
+ *     responses:
+ *       '200':
+ *         description: Log level changed.
+ *         content:
+ *           application/json:
+ *             schema:
+ *               $ref: '#/components/schemas/LogLevel'
+ *       '400':
+ *         $ref: '#/components/responses/BadRequest'
  */
 router.get('/logLevel', (req, res) => {
   res.status(200).json({ level: getLogLevel() });
@@ -82,6 +116,11 @@ router.get('/logLevel', (req, res) => {
 
 router.post('/logLevel', (req, res) => {
   const level = setLogLevel(req.body?.level);
+  res.status(200).json({ level });
+});
+
+router.put('/admin/log', (req, res) => {
+  const level = setLogLevel(req.query.level);
   res.status(200).json({ level });
 });
 
